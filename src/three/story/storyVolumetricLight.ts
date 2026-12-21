@@ -71,6 +71,7 @@ const _beamQuat = new THREE.Quaternion();
 const _motePos = new THREE.Vector3();
 const _moteScale = new THREE.Vector3();
 const _moteMatrix = new THREE.Matrix4();
+const _camWorldPos = new THREE.Vector3();
 const _warmMoteTint = new THREE.Color('#FFF8E4');
 
 /**
@@ -129,7 +130,8 @@ export class StoryVolumetricLightRig {
     }
 
     // 2. Build 140 camera-billboarded circular-bokeh sunlit dust motes
-    this.moteGeo = new THREE.PlaneGeometry(1, 1);
+    // Slight padding around the quad keeps the radial fade strictly zero well before the border.
+    this.moteGeo = new THREE.PlaneGeometry(1.18, 1.18);
     this.moteMat = this.createMoteMaterial();
     this.motesMesh = new THREE.InstancedMesh(this.moteGeo, this.moteMat, MOTE_COUNT);
     this.motesMesh.name = 'StorySunlitDustMotes';
@@ -234,9 +236,11 @@ export class StoryVolumetricLightRig {
     const uvCoord = uv();
     const centered = uvCoord.sub(vec2(0.5, 0.5)).mul(2.0);
     const r2 = dot(centered, centered);
-    // Creamy optical circular bokeh disc with luminous warm core
-    const disc = exp(r2.mul(-4.8)).mul(smoothstep(1.0, 0.35, r2));
-    const core = exp(r2.mul(-14.0)).mul(0.55);
+    // Strict circular zero-cutoff well inside the quad perimeter so additive blending
+    // and bloom can never reveal a soft or pixelated square edge.
+    const edgeMask = smoothstep(0.76, 0.16, r2);
+    const disc = exp(r2.mul(-6.2)).mul(edgeMask);
+    const core = exp(r2.mul(-18.0)).mul(edgeMask).mul(0.55);
 
     const twinkle = sin(
       this.uTime.mul(1.8).add(positionWorld.x.mul(3.1)).add(positionWorld.z.mul(2.7))
@@ -245,15 +249,17 @@ export class StoryVolumetricLightRig {
       .add(0.72);
 
     const camDist = length(positionWorld.sub(cameraPosition));
-    const nearFade = smoothstep(0.45, 1.35, camDist);
+    const nearFade = smoothstep(0.95, 1.85, camDist);
     const farFade = float(1.0).sub(smoothstep(9.0, 18.0, camDist));
-
-    mat.colorNode = mix(this.uMoteColor, vec3(1.0, 0.98, 0.92), core);
-    mat.opacityNode = clamp(
+    const alpha = clamp(
       disc.add(core.mul(0.4)).mul(twinkle).mul(nearFade).mul(farFade).mul(this.uMoteOpacity).mul(0.72),
       0.0,
       0.88
     );
+
+    // Premultiply emitted RGB by edge & near fade so culled border pixels add pure zero.
+    mat.colorNode = mix(this.uMoteColor, vec3(1.0, 0.98, 0.92), core).mul(edgeMask).mul(nearFade);
+    mat.opacityNode = alpha;
     return mat;
   }
 
@@ -297,6 +303,7 @@ export class StoryVolumetricLightRig {
       const activeCount = Math.min(MOTE_COUNT, Math.max(18, Math.round(MOTE_COUNT * Math.min(1, density / 1.15))));
       this.motesMesh.count = activeCount;
       const camQuat = camera.quaternion;
+      camera.getWorldPosition(_camWorldPos);
 
       for (let i = 0; i < activeCount; i++) {
         const s = this.moteSeeds[i];
@@ -309,9 +316,20 @@ export class StoryVolumetricLightRig {
           ((elapsedSec * 0.06 * s.speed + s.phase) % 1.2) * 0.35;
         const z = focusCenter.z + s.baseZ + Math.sin(t * 0.64) * s.driftRadius;
 
-        const pulse = s.size * (0.85 + 0.25 * Math.sin(t * 1.4));
+        const targetSize = s.size * (0.85 + 0.25 * Math.sin(t * 1.4));
         _motePos.set(x, y, z);
-        _moteScale.set(pulse, pulse, pulse);
+        const distToCam = _motePos.distanceTo(_camWorldPos);
+        const fadeInner = Math.max(0.95, targetSize * 26);
+        const fadeOuter = fadeInner + 0.95;
+        if (distToCam <= fadeInner) {
+          _moteScale.set(0.0001, 0.0001, 0.0001);
+        } else {
+          const nearFrac = THREE.MathUtils.clamp((distToCam - fadeInner) / (fadeOuter - fadeInner), 0, 1);
+          const nearSmooth = nearFrac * nearFrac * (3 - 2 * nearFrac);
+          const maxWorldSize = distToCam * 0.018;
+          const finalSize = Math.min(targetSize, maxWorldSize) * nearSmooth;
+          _moteScale.set(finalSize, finalSize, finalSize);
+        }
         _moteMatrix.compose(_motePos, camQuat, _moteScale);
         this.motesMesh.setMatrixAt(i, _moteMatrix);
       }
@@ -786,7 +804,8 @@ export class StoryCustomShaftRig {
     }
 
     // Fine-to-thick optical dust motes (billboarded circular pinpoint/bokeh discs)
-    const moteGeo = new THREE.PlaneGeometry(1, 1);
+    // Slight padding around the quad keeps the radial fade strictly zero well before the border.
+    const moteGeo = new THREE.PlaneGeometry(1.18, 1.18);
     const moteMat = new MeshBasicNodeMaterial();
     moteMat.transparent = true;
     moteMat.depthWrite = false;
@@ -797,15 +816,17 @@ export class StoryCustomShaftRig {
     const mUv = uv();
     const mCentered = mUv.sub(vec2(0.5, 0.5)).mul(2.0);
     const r2 = dot(mCentered, mCentered);
-    const crispCore = exp(r2.mul(-16.0));
-    const softHalo = exp(r2.mul(-5.0)).mul(smoothstep(1.0, 0.28, r2)).mul(0.55);
+    // Strict circular zero-cutoff inside the quad perimeter prevents soft/pixelated square boxes.
+    const mEdgeMask = smoothstep(0.76, 0.16, r2);
+    const crispCore = exp(r2.mul(-18.0)).mul(mEdgeMask);
+    const softHalo = exp(r2.mul(-6.2)).mul(mEdgeMask).mul(0.55);
     const twinkle = sin(uTime.mul(2.4).add(positionWorld.x.mul(5.7)).add(positionWorld.y.mul(4.3)).add(positionWorld.z.mul(5.1)))
       .mul(0.38)
       .add(0.62);
     const mCamDist = length(positionWorld.sub(cameraPosition));
-    const mNearFade = smoothstep(0.3, 0.95, mCamDist);
+    const mNearFade = smoothstep(0.95, 1.85, mCamDist);
     const mFarFade = float(1.0).sub(smoothstep(14.0, 32.0, mCamDist));
-    moteMat.colorNode = mix(uMoteColor, vec3(1.0, 0.99, 0.96), crispCore);
+    moteMat.colorNode = mix(uMoteColor, vec3(1.0, 0.99, 0.96), crispCore).mul(mEdgeMask).mul(mNearFade);
     moteMat.opacityNode = clamp(
       crispCore.add(softHalo).mul(twinkle).mul(mNearFade).mul(mFarFade).mul(uMoteOpacity).mul(0.85),
       0.0,
@@ -1036,6 +1057,7 @@ export class StoryCustomShaftRig {
     this.handlesGroup.visible = showHandles;
 
     const camQuat = camera.quaternion;
+    camera.getWorldPosition(_camWorldPos);
 
     for (const def of defs) {
       let inst = this.shafts.get(def.id);
@@ -1213,7 +1235,18 @@ export class StoryCustomShaftRig {
             .addScaledVector(_cFwd, _cMoteLocal.z);
 
           const twinkleScale = s.size * sizeMul * (0.8 + 0.3 * Math.sin(t * 1.9 + s.phaseX));
-          _cMoteScale.set(twinkleScale, twinkleScale, twinkleScale);
+          const distToCam = _cMoteWorld.distanceTo(_camWorldPos);
+          const fadeInner = Math.max(0.95, twinkleScale * 26);
+          const fadeOuter = fadeInner + 0.95;
+          if (distToCam <= fadeInner) {
+            _cMoteScale.set(0.0001, 0.0001, 0.0001);
+          } else {
+            const nearFrac = THREE.MathUtils.clamp((distToCam - fadeInner) / (fadeOuter - fadeInner), 0, 1);
+            const nearSmooth = nearFrac * nearFrac * (3 - 2 * nearFrac);
+            const maxWorldSize = distToCam * 0.018;
+            const finalSize = Math.min(twinkleScale, maxWorldSize) * nearSmooth;
+            _cMoteScale.set(finalSize, finalSize, finalSize);
+          }
           _cMoteMatrix.compose(_cMoteWorld, camQuat, _cMoteScale);
           inst.motesMesh.setMatrixAt(i, _cMoteMatrix);
         }

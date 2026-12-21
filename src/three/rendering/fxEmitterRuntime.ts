@@ -7,8 +7,10 @@ import {
   cameraProjectionMatrix,
   clamp,
   cos,
+  dot,
   float,
   length,
+  max,
   mix,
   modelViewMatrix,
   positionGeometry,
@@ -52,9 +54,28 @@ type SpriteKind =
   | 'musicNote'
   | 'sleepZzz'
   | 'heart'
-  | 'ideaSparkle';
+  | 'ideaSparkle'
+  | 'softDot'
+  | 'cartoonPuff'
+  | 'petal';
 
 const spriteTextureCache = new Map<SpriteKind, THREE.CanvasTexture>();
+const customFxTextureCache = new Map<string, THREE.Texture>();
+const customFxTextureLoader = new THREE.TextureLoader();
+
+function getCustomFxTexture(dataUrl: string): THREE.Texture {
+  const existing = customFxTextureCache.get(dataUrl);
+  if (existing) return existing;
+  const tex = customFxTextureLoader.load(dataUrl, () => {
+    tex.needsUpdate = true;
+  });
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.needsUpdate = true;
+  customFxTextureCache.set(dataUrl, tex);
+  return tex;
+}
 
 function getSpriteTexture(kind: SpriteKind): THREE.CanvasTexture {
   const existing = spriteTextureCache.get(kind);
@@ -177,20 +198,22 @@ function getSpriteTexture(kind: SpriteKind): THREE.CanvasTexture {
     ctx.arc(half, half, half * 0.94, 0, Math.PI * 2);
     ctx.fill();
   } else if (kind === 'shard') {
-    // Crisp diamond frost/crystal glint with radial halo
-    const aura = ctx.createRadialGradient(half, half, 2, half, half, half * 0.85);
+    // Crisp diamond frost/crystal glint with radial halo (strict circular clip for zero border bleed)
+    const aura = ctx.createRadialGradient(half, half, 2, half, half, half * 0.78);
     aura.addColorStop(0, 'rgba(255,255,255,0.85)');
     aura.addColorStop(0.4, 'rgba(200,245,255,0.3)');
     aura.addColorStop(1, 'rgba(200,245,255,0)');
     ctx.fillStyle = aura;
-    ctx.fillRect(0, 0, size, size);
+    ctx.beginPath();
+    ctx.arc(half, half, half * 0.78, 0, Math.PI * 2);
+    ctx.fill();
 
     ctx.fillStyle = 'rgba(255,255,255,0.96)';
     ctx.beginPath();
-    ctx.moveTo(half, half - half * 0.82);
-    ctx.lineTo(half + half * 0.38, half);
-    ctx.lineTo(half, half + half * 0.82);
-    ctx.lineTo(half - half * 0.38, half);
+    ctx.moveTo(half, half - half * 0.78);
+    ctx.lineTo(half + half * 0.36, half);
+    ctx.lineTo(half, half + half * 0.78);
+    ctx.lineTo(half - half * 0.36, half);
     ctx.closePath();
     ctx.fill();
   } else if (kind === 'flame') {
@@ -225,32 +248,36 @@ function getSpriteTexture(kind: SpriteKind): THREE.CanvasTexture {
       ctx.restore();
     }
   } else if (kind === 'spark' || kind === 'rainStreak') {
-    // High-dynamic-range incandescent spark core / sleek needle streak
-    const grad = ctx.createRadialGradient(half, half, 1, half, half, half * 0.92);
+    // High-dynamic-range incandescent spark core / sleek needle streak (zero-padded circle)
+    const grad = ctx.createRadialGradient(half, half, 1, half, half, half * 0.78);
     grad.addColorStop(0, 'rgba(255,255,255,1)');
     grad.addColorStop(0.22, 'rgba(255,252,235,0.94)');
-    grad.addColorStop(0.52, 'rgba(255,215,150,0.38)');
+    grad.addColorStop(0.54, 'rgba(255,215,150,0.34)');
     grad.addColorStop(1, 'rgba(255,170,70,0)');
     ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, size, size);
+    ctx.beginPath();
+    ctx.arc(half, half, half * 0.78, 0, Math.PI * 2);
+    ctx.fill();
 
     ctx.fillStyle = 'rgba(255,255,255,0.94)';
     ctx.beginPath();
-    ctx.moveTo(half, half - half * 0.9);
-    ctx.quadraticCurveTo(half + 4, half - 5, half + half * 0.34, half);
-    ctx.quadraticCurveTo(half + 4, half + 5, half, half + half * 0.9);
-    ctx.quadraticCurveTo(half - 4, half + 5, half - half * 0.34, half);
-    ctx.quadraticCurveTo(half - 4, half - 5, half, half - half * 0.9);
+    ctx.moveTo(half, half - half * 0.84);
+    ctx.quadraticCurveTo(half + 4, half - 5, half + half * 0.32, half);
+    ctx.quadraticCurveTo(half + 4, half + 5, half, half + half * 0.84);
+    ctx.quadraticCurveTo(half - 4, half + 5, half - half * 0.32, half);
+    ctx.quadraticCurveTo(half - 4, half - 5, half, half - half * 0.84);
     ctx.fill();
   } else if (kind === 'star') {
-    // Glowing core + crisp 4-point magic star glint
-    const core = ctx.createRadialGradient(half, half, 2, half, half, half * 0.86);
+    // Glowing core + crisp 4-point magic star glint (zero-padded circle)
+    const core = ctx.createRadialGradient(half, half, 2, half, half, half * 0.78);
     core.addColorStop(0, 'rgba(255,255,255,1)');
     core.addColorStop(0.22, 'rgba(255,255,255,0.85)');
-    core.addColorStop(0.55, 'rgba(255,255,255,0.22)');
+    core.addColorStop(0.56, 'rgba(255,255,255,0.2)');
     core.addColorStop(1, 'rgba(255,255,255,0)');
     ctx.fillStyle = core;
-    ctx.fillRect(0, 0, size, size);
+    ctx.beginPath();
+    ctx.arc(half, half, half * 0.78, 0, Math.PI * 2);
+    ctx.fill();
 
     ctx.save();
     ctx.translate(half, half);
@@ -258,25 +285,25 @@ function getSpriteTexture(kind: SpriteKind): THREE.CanvasTexture {
     for (let i = 0; i < 4; i++) {
       ctx.rotate(Math.PI / 2);
       ctx.beginPath();
-      ctx.moveTo(0, -half * 0.94);
+      ctx.moveTo(0, -half * 0.88);
       ctx.quadraticCurveTo(6, -10, 12, 0);
-      ctx.quadraticCurveTo(6, 10, 0, half * 0.94);
+      ctx.quadraticCurveTo(6, 10, 0, half * 0.88);
       ctx.quadraticCurveTo(-6, 10, -12, 0);
-      ctx.quadraticCurveTo(-6, -10, 0, -half * 0.94);
+      ctx.quadraticCurveTo(-6, -10, 0, -half * 0.88);
       ctx.fill();
     }
     ctx.restore();
   } else if (kind === 'glow') {
-    // Pure soft radial glowing light orb for fireflies (zero star spikes)
-    const orb = ctx.createRadialGradient(half, half, 1, half, half, half * 0.92);
+    // Pure soft radial glowing light orb for fireflies with generous pure-zero outer padding
+    const orb = ctx.createRadialGradient(half, half, 1, half, half, half * 0.76);
     orb.addColorStop(0, 'rgba(255,255,245,1)');
     orb.addColorStop(0.2, 'rgba(255,246,196,0.92)');
-    orb.addColorStop(0.46, 'rgba(255,224,120,0.44)');
-    orb.addColorStop(0.75, 'rgba(255,196,72,0.14)');
+    orb.addColorStop(0.46, 'rgba(255,224,120,0.4)');
+    orb.addColorStop(0.76, 'rgba(255,196,72,0.1)');
     orb.addColorStop(1, 'rgba(255,180,50,0)');
     ctx.fillStyle = orb;
     ctx.beginPath();
-    ctx.arc(half, half, half * 0.92, 0, Math.PI * 2);
+    ctx.arc(half, half, half * 0.76, 0, Math.PI * 2);
     ctx.fill();
   } else if (kind === 'droplet') {
     const grad = ctx.createRadialGradient(half - 6, half - 8, 4, half, half, half * 0.85);
@@ -381,14 +408,16 @@ function getSpriteTexture(kind: SpriteKind): THREE.CanvasTexture {
     ctx.fill();
     ctx.restore();
   } else if (kind === 'ideaSparkle') {
-    // Radiant 4-point idea star + companion fairy glints
-    const core = ctx.createRadialGradient(half, half, 2, half, half, half * 0.9);
+    // Radiant 4-point idea star + companion fairy glints (zero-padded circle)
+    const core = ctx.createRadialGradient(half, half, 2, half, half, half * 0.78);
     core.addColorStop(0, 'rgba(255,255,255,1)');
     core.addColorStop(0.28, 'rgba(255,255,255,0.82)');
-    core.addColorStop(0.6, 'rgba(255,255,255,0.2)');
+    core.addColorStop(0.6, 'rgba(255,255,255,0.18)');
     core.addColorStop(1, 'rgba(255,255,255,0)');
     ctx.fillStyle = core;
-    ctx.fillRect(0, 0, size, size);
+    ctx.beginPath();
+    ctx.arc(half, half, half * 0.78, 0, Math.PI * 2);
+    ctx.fill();
 
     ctx.save();
     ctx.translate(half, half);
@@ -414,6 +443,62 @@ function getSpriteTexture(kind: SpriteKind): THREE.CanvasTexture {
       ctx.arc(gx, gy, gr, 0, Math.PI * 2);
       ctx.fill();
     }
+    ctx.restore();
+  } else if (kind === 'softDot') {
+    // Crisp plush orb ideal for stylized snow, pollen, bubbles, or bokeh
+    const grad = ctx.createRadialGradient(half, half, 4, half, half, half * 0.88);
+    grad.addColorStop(0, 'rgba(255,255,255,1)');
+    grad.addColorStop(0.6, 'rgba(255,255,255,0.92)');
+    grad.addColorStop(0.84, 'rgba(255,255,255,0.35)');
+    grad.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(half, half, half * 0.88, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (kind === 'cartoonPuff') {
+    // Plump cel-shaded cartoon puff / storybook snow ball with subtle crisp edge
+    ctx.save();
+    ctx.translate(half, half);
+    ctx.fillStyle = 'rgba(255,255,255,1)';
+    ctx.strokeStyle = 'rgba(205,220,235,0.88)';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    const puffs: [number, number, number][] = [
+      [0, 4, 30],
+      [-22, 6, 22],
+      [22, 6, 22],
+      [-12, -16, 22],
+      [13, -14, 21],
+    ];
+    for (const [px, py, pr] of puffs) {
+      ctx.moveTo(px + pr, py);
+      ctx.arc(px, py, pr, 0, Math.PI * 2);
+    }
+    ctx.stroke();
+    ctx.fill();
+    // Bright top highlight crescent for playful storybook depth
+    ctx.fillStyle = 'rgba(255,255,255,0.95)';
+    ctx.beginPath();
+    ctx.arc(-8, -14, 14, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  } else if (kind === 'petal') {
+    // Soft cupped flower petal
+    ctx.save();
+    ctx.translate(half, half);
+    ctx.rotate(-0.35);
+    const grad = ctx.createRadialGradient(0, -14, 4, 0, 4, 54);
+    grad.addColorStop(0, 'rgba(255,255,255,1)');
+    grad.addColorStop(0.75, 'rgba(255,255,255,0.92)');
+    grad.addColorStop(1, 'rgba(255,255,255,0.3)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.moveTo(0, 48);
+    ctx.bezierCurveTo(-36, 18, -38, -28, -10, -44);
+    ctx.quadraticCurveTo(0, -36, 10, -44);
+    ctx.bezierCurveTo(38, -28, 36, 18, 0, 48);
+    ctx.closePath();
+    ctx.fill();
     ctx.restore();
   } else {
     // Snowflake crystal
@@ -501,30 +586,144 @@ function getCherryBlossomPetalGeometry(): THREE.BufferGeometry {
 
 function getDandelionSeedGeometry(): THREE.BufferGeometry {
   if (cachedDandelionGeo) return cachedDandelionGeo;
-  // Crossed delicate parachute tuft + slender downward seed stem
+  // Stylized botanical floating dandelion seed parachute:
+  // gently curved green stem, tiny olive hub collar, and 10 ultra-fine white curved spokes
+  // with dainty 3-prong cupped crown tips (vertex-colored so stems stay green & fluff stays white).
   const positions: number[] = [];
+  const colors: number[] = [];
+  const uvs: number[] = [];
+  const tmpColor = new THREE.Color();
+
   const pushTri = (
     ax: number, ay: number, az: number,
     bx: number, by: number, bz: number,
-    cx: number, cy: number, cz: number
+    cx: number, cy: number, cz: number,
+    hex: string,
+    au = 0.5, av = 0.5,
+    bu = 0.5, bv = 0.5,
+    cu = 0.5, cv = 0.5
   ) => {
     positions.push(ax, ay, az, bx, by, bz, cx, cy, cz);
+    tmpColor.set(hex);
+    colors.push(
+      tmpColor.r, tmpColor.g, tmpColor.b,
+      tmpColor.r, tmpColor.g, tmpColor.b,
+      tmpColor.r, tmpColor.g, tmpColor.b
+    );
+    uvs.push(au, av, bu, bv, cu, cv);
   };
-  // Stem
-  pushTri(-0.025, -0.42, 0, 0.025, -0.42, 0, 0, 0.16, 0);
-  pushTri(0, -0.42, -0.025, 0, -0.42, 0.025, 0, 0.16, 0);
-  // Pappus filaments radiating upward like a parachute crown
-  const spokes = 8;
+
+  // 1. Slender gently curved green stem (crossed double-plane ribbon so it reads from every angle)
+  const stemSegs = 4;
+  const stemPts: Array<[number, number, number]> = [];
+  for (let i = 0; i <= stemSegs; i++) {
+    const t = i / stemSegs;
+    const x = Math.sin(t * Math.PI * 0.85) * 0.048 - 0.012;
+    const y = -0.44 + t * 0.56;
+    stemPts.push([x, y, 0]);
+  }
+  const stemGreen = '#579E40';
+  for (let i = 0; i < stemSegs; i++) {
+    const [x0, y0, z0] = stemPts[i];
+    const [x1, y1, z1] = stemPts[i + 1];
+    const w0 = i === 0 ? 0.018 : 0.012;
+    const w1 = 0.011;
+    const v0 = i / stemSegs;
+    const v1 = (i + 1) / stemSegs;
+    // XY plane strip
+    pushTri(x0 - w0, y0, z0, x0 + w0, y0, z0, x1 + w1, y1, z1, stemGreen, 0.4, v0, 0.6, v0, 0.6, v1);
+    pushTri(x0 - w0, y0, z0, x1 + w1, y1, z1, x1 - w1, y1, z1, stemGreen, 0.4, v0, 0.6, v1, 0.4, v1);
+    // ZY plane strip
+    pushTri(x0, y0, z0 - w0, x0, y0, z0 + w0, x1, y1, z1 + w1, stemGreen, 0.4, v0, 0.6, v0, 0.6, v1);
+    pushTri(x0, y0, z0 - w0, x1, y1, z1 + w1, x1, y1, z1 - w1, stemGreen, 0.4, v0, 0.6, v1, 0.4, v1);
+  }
+
+  // 2. Tiny olive seed hub collar right at the top of the stem
+  const [hx, hy, hz] = stemPts[stemSegs];
+  const hubHex = '#4B6535';
+  const hr = 0.032;
+  pushTri(hx - hr, hy, hz, hx + hr, hy, hz, hx, hy + hr * 1.15, hz, hubHex);
+  pushTri(hx - hr, hy, hz, hx + hr, hy, hz, hx, hy - hr * 0.9, hz, hubHex);
+  pushTri(hx, hy, hz - hr, hx, hy, hz + hr, hx, hy + hr * 1.15, hz, hubHex);
+  pushTri(hx, hy, hz - hr, hx, hy, hz + hr, hx, hy - hr * 0.9, hz, hubHex);
+
+  // 3. 10 ultra-fine curved pure-white pappus spokes with dainty 3-prong cupped crown tips
+  const spokes = 10;
   for (let i = 0; i < spokes; i++) {
     const a = (i / spokes) * Math.PI * 2;
-    const tx = Math.cos(a) * 0.38;
-    const tz = Math.sin(a) * 0.38;
-    const px = -Math.sin(a) * 0.032;
-    const pz = Math.cos(a) * 0.032;
-    pushTri(0, 0.14, 0, tx - px, 0.36, tz - pz, tx + px, 0.36, tz + pz);
+    const ca = Math.cos(a);
+    const sa = Math.sin(a);
+    const px = -sa;
+    const pz = ca;
+
+    const lenScale = 0.9 + 0.18 * (0.5 + 0.5 * Math.sin(i * 2.1));
+    const midR = 0.2 * lenScale;
+    const midY = hy + 0.155 * lenScale;
+    const tipR = 0.36 * lenScale;
+    const tipY = hy + 0.235 * lenScale;
+
+    const mx = hx + ca * midR;
+    const mz = hz + sa * midR;
+    const tx = hx + ca * tipR;
+    const tz = hz + sa * tipR;
+
+    const w0 = 0.011;
+    const w1 = 0.008;
+    const w2 = 0.0065;
+
+    // Lower half of curved spoke
+    pushTri(
+      hx - px * w0, hy + 0.008, hz - pz * w0,
+      hx + px * w0, hy + 0.008, hz + pz * w0,
+      mx + px * w1, midY, mz + pz * w1,
+      '#FFFFFF', 0.5, 0.55, 0.5, 0.55, 0.5 + ca * 0.25, 0.72
+    );
+    pushTri(
+      hx - px * w0, hy + 0.008, hz - pz * w0,
+      mx + px * w1, midY, mz + pz * w1,
+      mx - px * w1, midY, mz - pz * w1,
+      '#FFFFFF', 0.5, 0.55, 0.5 + ca * 0.25, 0.72, 0.5 + ca * 0.25, 0.72
+    );
+    // Upper half of curved spoke
+    pushTri(
+      mx - px * w1, midY, mz - pz * w1,
+      mx + px * w1, midY, mz + pz * w1,
+      tx + px * w2, tipY, tz + pz * w2,
+      '#FFFFFF', 0.5 + ca * 0.25, 0.72, 0.5 + ca * 0.25, 0.72, 0.5 + ca * 0.42, 0.88
+    );
+    pushTri(
+      mx - px * w1, midY, mz - pz * w1,
+      tx + px * w2, tipY, tz + pz * w2,
+      tx - px * w2, tipY, tz - pz * w2,
+      '#FFFFFF', 0.5 + ca * 0.25, 0.72, 0.5 + ca * 0.42, 0.88, 0.5 + ca * 0.42, 0.88
+    );
+
+    // Dainty 3-prong forked crown at the tip of every spoke (matching reference sketch)
+    const fLen = 0.088;
+    const fWide = 0.007;
+    const forkDirs: Array<[number, number, number]> = [
+      [ca * 0.72, 0.76, sa * 0.72],
+      [ca * 0.88 + px * 0.52, 0.58, sa * 0.88 + pz * 0.52],
+      [ca * 0.88 - px * 0.52, 0.58, sa * 0.88 - pz * 0.52],
+    ];
+    for (const [fx, fy, fz] of forkDirs) {
+      const inv = 1 / Math.hypot(fx, fy, fz);
+      const ux = fx * inv;
+      const uy = fy * inv;
+      const uz = fz * inv;
+      pushTri(
+        tx - px * fWide, tipY, tz - pz * fWide,
+        tx + px * fWide, tipY, tz + pz * fWide,
+        tx + ux * fLen, tipY + uy * fLen, tz + uz * fLen,
+        '#FFFFFF', 0.5 + ca * 0.42, 0.88, 0.5 + ca * 0.42, 0.88, 0.5 + ca * 0.49, 0.98
+      );
+    }
   }
+
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geo.computeVertexNormals();
   cachedDandelionGeo = geo;
   return geo;
@@ -722,19 +921,62 @@ interface BillboardMaterialHandle {
   emissiveBoostUniform: { value: number };
 }
 
+function resolveBillboardSprite(cfg: FxEmitterConfig): SpriteKind {
+  switch (cfg.spriteShape) {
+    case 'softDot':
+      return 'softDot';
+    case 'cartoonPuff':
+      return 'cartoonPuff';
+    case 'snowflake':
+      return 'snowflake';
+    case 'star':
+      return 'star';
+    case 'heart':
+      return 'heart';
+    case 'ring':
+      return 'ring';
+    case 'spark':
+      return 'spark';
+    case 'petal':
+      return 'petal';
+    default:
+      return spriteForPreset(cfg.preset);
+  }
+}
+
+function resolveAdditive(cfg: FxEmitterConfig): boolean {
+  if (cfg.blendMode === 'normal') return false;
+  if (cfg.blendMode === 'additive') return true;
+  return isAdditivePreset(cfg.preset);
+}
+
 function createBillboardShaderMaterial(
   sprite: SpriteKind,
   additive: boolean,
   stretchFactor: number,
-  emissiveBoost: number
+  emissiveBoost: number,
+  customTex?: THREE.Texture | null,
+  forceSpriteTexture = false
 ): BillboardMaterialHandle {
-  const spriteTex = getSpriteTexture(sprite);
+  const spriteTex = customTex ?? getSpriteTexture(sprite);
   const uStretch = uniform(stretchFactor);
   const uEmissiveBoost = uniform(1 + Math.max(0, emissiveBoost) * 0.65);
 
   const vUv = varying(vec2());
   const vColor = varying(vec4());
   const vSeed = varying(float());
+  const vNearFade = varying(float());
+
+  const isSmallGlowSprite =
+    !customTex &&
+    (sprite === 'glow' ||
+      sprite === 'star' ||
+      sprite === 'ideaSparkle' ||
+      sprite === 'spark' ||
+      sprite === 'shard' ||
+      sprite === 'dust' ||
+      sprite === 'snowflake' ||
+      sprite === 'droplet');
 
   const mat = new MeshBasicNodeMaterial({
     transparent: true,
@@ -755,13 +997,29 @@ function createBillboardShaderMaterial(
     vUv.assign(uv());
     vColor.assign(aColor);
     vSeed.assign(aRoll);
+    vNearFade.assign(float(1.0));
 
     const clipOut = vec4(2.0, 2.0, 2.0, 1.0).toVar();
     const visibleCond = aColor.a.greaterThan(0.001).and(aScale.x.greaterThan(0.0001));
 
     If(visibleCond, () => {
       const mvCenter = modelViewMatrix.mul(vec4(aOffset, 1.0)).toVar();
-      const localPos = positionGeometry.xy.mul(aScale);
+      const camDist = length(mvCenter.xyz);
+      const maxDim = max(max(aScale.x, aScale.y), float(0.0001));
+
+      // Scale-aware near-camera dissolve & angular cap prevents soft/pixelated boxes in front of lens
+      const nearInner = isSmallGlowSprite
+        ? max(float(0.65), maxDim.mul(2.3))
+        : float(0.32);
+      const nearOuter = nearInner.add(isSmallGlowSprite ? float(0.85) : float(0.65));
+      const nearFade = smoothstep(nearInner, nearOuter, camDist);
+      vNearFade.assign(nearFade);
+
+      const maxAllowedSize = isSmallGlowSprite
+        ? max(float(0.005), camDist.mul(0.085))
+        : max(float(0.05), camDist.mul(0.55));
+      const sizeClampRatio = clamp(maxAllowedSize.div(maxDim), float(0.0), float(1.0));
+      const localPos = positionGeometry.xy.mul(aScale).mul(sizeClampRatio);
 
       If(uStretch.greaterThan(0.01), () => {
         const mvVel = modelViewMatrix.mul(vec4(aVel, 0.0)).xyz;
@@ -794,7 +1052,7 @@ function createBillboardShaderMaterial(
     const r = length(p);
     const t = time;
 
-    if (sprite === 'flame') {
+    if (!forceSpriteTexture && sprite === 'flame') {
       // Procedural 4-octave FBM Volumetric Flame Tongue Shader with Blackbody Thermal Grading
       const phase = vSeed.mul(3.7);
       // Taper width from rounded bottom (y = -0.8) to licking flame tip (y = +0.95)
@@ -833,7 +1091,7 @@ function createBillboardShaderMaterial(
       return vec4(finalCol, alpha);
     }
 
-    if (sprite === 'rainStreak') {
+    if (!forceSpriteTexture && sprite === 'rainStreak') {
       // Dual-mode rain shader: crisp refractive needle rain streaks + ground impact splash rings (when vSeed > 50)
       const isGroundSplash = vSeed.greaterThan(50.0);
       const outCol = vec3(0.0).toVar();
@@ -866,11 +1124,12 @@ function createBillboardShaderMaterial(
       return vec4(outCol, outAlpha);
     }
 
-    if (sprite === 'spark') {
+    if (!forceSpriteTexture && sprite === 'spark') {
       // Analytical HDR incandescent energy filament: razor-sharp white-hot core + saturated chromatic plasma corona
       // Exponential Gaussian profile eliminates any two-tone "white diamond inside a beige oval" artifact
       const gaussX = float(1.0).sub(smoothstep(float(0.0), float(0.92), p.x.abs()));
       const gaussY = float(1.0).sub(smoothstep(float(0.0), float(0.98), p.y.abs()));
+      const sparkCircleMask = smoothstep(float(0.84), float(0.18), dot(p, p));
       const needleCore = pow( clamp(float(1.0).sub(p.x.abs().mul(3.6)), float(0.0), float(1.0)), float(3.4) ).mul(
         pow(gaussY, float(1.8))
       );
@@ -878,8 +1137,8 @@ function createBillboardShaderMaterial(
       const hotCenter = pow(clamp(float(1.0).sub(r.mul(1.25)), float(0.0), float(1.0)), float(3.6));
 
       const intensity = clamp(coronaProfile.mul(0.82).add(needleCore.mul(0.95)).add(hotCenter.mul(0.75)), float(0.0), float(1.0));
-      const alpha = pow(intensity, float(1.35)).mul(vColor.a);
-      alpha.lessThan(0.008).discard();
+      const alpha = pow(intensity, float(1.35)).mul(sparkCircleMask).mul(vNearFade).mul(vColor.a);
+      alpha.lessThan(0.015).discard();
 
       // Amplify chromatic saturation for outer corona so pale colors (#FEF9C3, #E0F2FE) glow with rich gold/cyan instead of muddy grey
       const satCol = pow(clamp(vColor.rgb, float(0.04), float(1.0)), vec3(2.4)).mul(uEmissiveBoost.mul(1.35));
@@ -887,12 +1146,15 @@ function createBillboardShaderMaterial(
       const whiteCore = vec3(1.0, 0.99, 0.96).mul(uEmissiveBoost.mul(2.1));
       const coreMix = clamp(needleCore.add(hotCenter.mul(0.85)), float(0.0), float(1.0));
       const colGrad = mix(satCol, midCol, smoothstep(float(0.15), float(0.65), intensity));
-      const finalCol = mix(colGrad, whiteCore, smoothstep(float(0.38), float(0.92), coreMix));
+      const finalCol = mix(colGrad, whiteCore, smoothstep(float(0.38), float(0.92), coreMix))
+        .mul(sparkCircleMask)
+        .mul(vNearFade);
       return vec4(finalCol, alpha);
     }
 
     const isVaporOrSmoke =
-      sprite === 'puff' || sprite === 'steam' || sprite === 'fume' || sprite === 'cloud' || sprite === 'dust';
+      !forceSpriteTexture &&
+      (sprite === 'puff' || sprite === 'steam' || sprite === 'fume' || sprite === 'cloud' || sprite === 'dust');
 
     const sampleUv = isVaporOrSmoke
       ? (() => {
@@ -912,8 +1174,24 @@ function createBillboardShaderMaterial(
     const vaporNoise = isVaporOrSmoke
       ? sin(vUv.x.mul(11.0).add(t.mul(1.4)).add(vSeed)).mul(cos(vUv.y.mul(11.0).sub(t.mul(1.6)))).mul(0.16).add(0.92)
       : float(1.0);
-    const alpha = clamp(tex.a.mul(vaporNoise).mul(vColor.a), float(0.0), float(1.0));
-    alpha.lessThan(0.008).discard();
+
+    // Strict circular zero-cutoff well inside the quad perimeter for built-in soft sprites
+    // (fireflies, stars, smoke, dust, snowflakes, etc.) so bloom & additive glow never box out.
+    // Custom uploaded images remain uncropped so arbitrary artwork silhouettes are preserved.
+    const r2 = dot(p, p);
+    const quadEdgeMask =
+      customTex || sprite === 'cartoonPuff' || sprite === 'petal'
+        ? float(1.0)
+        : sprite === 'star' || sprite === 'ideaSparkle' || sprite === 'ring'
+        ? smoothstep(float(0.92), float(0.58), r2)
+        : smoothstep(float(0.76), float(0.18), r2);
+
+    const alpha = clamp(
+      tex.a.mul(vaporNoise).mul(quadEdgeMask).mul(vNearFade).mul(vColor.a),
+      float(0.0),
+      float(1.0)
+    );
+    alpha.lessThan(0.015).discard();
 
     const baseCol = tex.rgb.mul(vColor.rgb).mul(uEmissiveBoost);
     if (additive) {
@@ -925,10 +1203,12 @@ function createBillboardShaderMaterial(
         chromaBlend,
         vec3(1.0, 0.99, 0.95).mul(uEmissiveBoost.mul(1.6)),
         clamp(hotCore.mul(0.75), float(0.0), float(1.0))
-      );
+      )
+        .mul(quadEdgeMask)
+        .mul(vNearFade);
       return vec4(finalCol, alpha);
     }
-    return vec4(baseCol, alpha);
+    return vec4(baseCol.mul(quadEdgeMask), alpha);
   })();
 
   return { material: mat, emissiveBoostUniform: uEmissiveBoost };
@@ -1618,9 +1898,24 @@ function buildButterflyRightWingGeometry(): THREE.BufferGeometry {
   geo.rotateX(Math.PI / 2); // XY (+Y forward) -> XZ (-Y becomes +Z? Wait: rotateX(+PI/2) maps +Y -> +Z!)
   const pos = geo.attributes.position as THREE.BufferAttribute;
   const cols = new Float32Array(pos.count * 3);
+  const uvs = new Float32Array(pos.count * 2);
+  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i);
     const z = pos.getZ(i);
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (z < minZ) minZ = z;
+    if (z > maxZ) maxZ = z;
+  }
+  const spanX = Math.max(0.001, maxX - minX);
+  const spanZ = Math.max(0.001, maxZ - minZ);
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const z = pos.getZ(i);
+    // Clean normalized UV across wing span (U: 0 root -> 1 tip) and chord (V: 0 trailing -> 1 leading)
+    uvs[i * 2] = (x - minX) / spanX;
+    uvs[i * 2 + 1] = (z - minZ) / spanZ;
     // Natural delicate membrane camber (arch gently upwards mid-span, slight downward feather at tip)
     const spanT = Math.min(1, Math.max(0, x / 1.15));
     const camber = Math.sin(spanT * Math.PI) * 0.065 + (z < -0.3 ? -0.03 : 0);
@@ -1635,6 +1930,7 @@ function buildButterflyRightWingGeometry(): THREE.BufferGeometry {
     cols[i * 3 + 1] = shade;
     cols[i * 3 + 2] = Math.min(1, shade * (isOuterMargin ? 1.05 : 0.98));
   }
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
   geo.setAttribute('color', new THREE.BufferAttribute(cols, 3));
   geo.computeVertexNormals();
   return geo;
@@ -1845,6 +2141,14 @@ export class FxEmitterRuntime {
     const customMeshChanged = prev.customMeshAssetId !== next.customMeshAssetId;
     const glowChanged = prev.glowEnabled !== next.glowEnabled;
     const colorChanged = prev.startColor !== next.startColor || prev.endColor !== next.endColor;
+    const appearanceChanged =
+      prev.spriteShape !== next.spriteShape ||
+      prev.customTextureDataUrl !== next.customTextureDataUrl ||
+      prev.blendMode !== next.blendMode ||
+      (prev.opacity ?? 1) !== (next.opacity ?? 1) && nextMode !== 'billboard' ||
+      (prev.stretchAmount ?? -1) !== (next.stretchAmount ?? -1) ||
+      (prev.rainGroundSplash ?? true) !== (next.rainGroundSplash ?? true) ||
+      (nextMode === 'critter' && prev.scaleVariation !== next.scaleVariation);
 
     const arcaneGeomChanged =
       nextMode === 'arcane' &&
@@ -1864,6 +2168,7 @@ export class FxEmitterRuntime {
       critterCountChanged ||
       presetChanged ||
       customMeshChanged ||
+      appearanceChanged ||
       arcaneGeomChanged ||
       (nextMode === 'critter' && (glowChanged || colorChanged))
     ) {
@@ -2035,12 +2340,19 @@ export class FxEmitterRuntime {
     geo.setAttribute('aRoll', this.aRoll);
     geo.setAttribute('aVel', this.aVel);
 
-    const stretch = stretchForPreset(cfg.preset);
+    const stretch =
+      cfg.stretchAmount !== undefined ? Math.max(0, cfg.stretchAmount) : stretchForPreset(cfg.preset);
+    const customTex = cfg.customTextureDataUrl
+      ? getCustomFxTexture(cfg.customTextureDataUrl)
+      : null;
+    const hasCustomShape = Boolean(cfg.spriteShape && cfg.spriteShape !== 'default');
     const handle = createBillboardShaderMaterial(
-      spriteForPreset(cfg.preset),
-      isAdditivePreset(cfg.preset),
+      resolveBillboardSprite(cfg),
+      resolveAdditive(cfg),
       stretch,
-      cfg.emissiveIntensity
+      cfg.emissiveIntensity,
+      customTex,
+      Boolean(customTex || hasCustomShape)
     );
     this.billboardMat = handle.material;
     this.billboardEmissiveUniform = handle.emissiveBoostUniform;
@@ -2116,17 +2428,25 @@ export class FxEmitterRuntime {
 
     let meshGeo: THREE.BufferGeometry = getCustomShapeGeometryForPreset(cfg.preset);
     const isIceShard = cfg.preset === 'iceShards';
+    const isDandelion = cfg.preset === 'dandelionFluff';
+    const customMeshTex = cfg.customTextureDataUrl
+      ? getCustomFxTexture(cfg.customTextureDataUrl)
+      : null;
+    const meshOpacity = THREE.MathUtils.clamp((isIceShard ? 0.88 : 1.0) * (cfg.opacity ?? 1), 0.05, 1.0);
     let meshMat: THREE.Material = new THREE.MeshStandardMaterial({
       color: '#FFFFFF',
+      map: customMeshTex ?? undefined,
+      alphaTest: customMeshTex ? 0.1 : 0,
+      vertexColors: isDandelion && !customMeshTex && !cfg.customMeshAssetId,
       roughness: isIceShard ? 0.15 : 0.68,
       metalness: isIceShard ? 0.25 : 0.05,
       emissive: isIceShard ? '#0EA5E9' : '#000000',
       emissiveIntensity: isIceShard ? 0.45 : 0,
-      transparent: isIceShard,
-      opacity: isIceShard ? 0.88 : 1.0,
+      transparent: isIceShard || Boolean(customMeshTex) || meshOpacity < 0.99,
+      opacity: meshOpacity,
       side: THREE.DoubleSide,
     });
-    let useInstanceColors = true;
+    let useInstanceColors = !customMeshTex;
 
     if (cfg.customMeshAssetId) {
       const cached = getCachedAssetSync(cfg.customMeshAssetId);
@@ -2338,18 +2658,25 @@ export class FxEmitterRuntime {
     // True mirrored left wing geometry (extends along -X, leading edge STILL toward +Z!)
     const leftWingGeo = mirrorGeometryX(rightWingGeo);
 
+    const customWingTex = cfg.customTextureDataUrl
+      ? getCustomFxTexture(cfg.customTextureDataUrl)
+      : null;
+    const baseWingOpacity = isBroadWing ? 0.95 : isBird ? 0.96 : isDragonfly ? 0.62 : isFirefly ? 0.18 : 0.54;
+    const effectiveWingOpacity = THREE.MathUtils.clamp(baseWingOpacity * (cfg.opacity ?? 1), 0.08, 1.0);
     const wingMatL = new THREE.MeshStandardMaterial({
       color: '#FFFFFF',
-      vertexColors: hasVertexColorWing,
+      map: customWingTex ?? undefined,
+      alphaTest: customWingTex ? 0.08 : 0,
+      vertexColors: customWingTex ? false : hasVertexColorWing,
       emissive: cfg.glowEnabled && !isFirefly ? cfg.endColor : isDragonfly ? cfg.endColor : '#000000',
       emissiveIntensity: cfg.glowEnabled && !isFirefly ? 0.45 : isDragonfly ? 0.14 : 0,
       roughness: isBroadWing ? 0.99 : isDragonfly ? 0.16 : isBird ? 0.65 : 0.55,
       metalness: isBroadWing ? 0.0 : isDragonfly ? 0.32 : 0.02,
       envMapIntensity: isBroadWing ? 0.0 : 1.0,
-      transparent: !isBird,
-      opacity: isBroadWing ? 0.95 : isBird ? 0.96 : isDragonfly ? 0.62 : isFirefly ? 0.18 : 0.54,
+      transparent: !isBird || Boolean(customWingTex) || effectiveWingOpacity < 0.99,
+      opacity: effectiveWingOpacity,
       side: THREE.DoubleSide,
-      depthWrite: isBroadWing || isBird,
+      depthWrite: (isBroadWing || isBird) && !customWingTex && effectiveWingOpacity > 0.9,
     });
     const wingMatR = wingMatL.clone();
 
@@ -2414,7 +2741,10 @@ export class FxEmitterRuntime {
         ty: (Math.random() - 0.5) * Math.min(2.4, cfg.roamRadius * 0.7),
         tz: (Math.random() - 0.5) * cfg.roamRadius * 1.4,
         phase: Math.random() * Math.PI * 2,
-        sizeMul: isBird ? 0.88 + Math.random() * 0.24 : 0.78 + Math.random() * 0.45,
+        sizeMul: (() => {
+          const v = THREE.MathUtils.clamp(cfg.scaleVariation ?? (isBird ? 0.24 : 0.45), 0, 1.2);
+          return Math.max(0.3, 1 - v * 0.5 + Math.random() * v);
+        })(),
         colorMix: mix,
         glowPhase: Math.random() * Math.PI * 2,
         wingPhase: Math.random() * Math.PI * 2,
@@ -2602,12 +2932,15 @@ export class FxEmitterRuntime {
 
   private spawnWeatherParticle(slot: ClassicParticle, randomHeight: boolean): void {
     const cfg = this.config;
-    const r = Math.sqrt(Math.random()) * Math.max(0.8, cfg.areaRadius);
+    const spreadMul = THREE.MathUtils.clamp(cfg.spreadScale ?? 1, 0.2, 4.0);
+    const r = Math.sqrt(Math.random()) * Math.max(0.5, cfg.areaRadius * spreadMul);
     const a = Math.random() * Math.PI * 2;
     const h = Math.max(1.2, cfg.areaHeight);
     const windRad = THREE.MathUtils.degToRad(cfg.windAngle);
     const wx = Math.cos(windRad) * cfg.windDrift;
     const wz = Math.sin(windRad) * cfg.windDrift;
+    const weight = THREE.MathUtils.clamp(cfg.particleWeight ?? 0.55, 0, 1.5);
+    const fallMul = cfg.preset === 'snow' ? 0.4 + weight * 1.15 : 1.0;
 
     slot.alive = true;
     slot.age = randomHeight ? Math.random() * 4 : 0;
@@ -2627,15 +2960,17 @@ export class FxEmitterRuntime {
     slot.vy =
       cfg.preset === 'fog' || cfg.preset === 'clouds' || cfg.preset === 'starfield'
         ? (Math.random() - 0.5) * 0.05
-        : -Math.max(0.2, cfg.fallSpeed) * (0.8 + Math.random() * 0.4);
+        : -Math.max(0.15, cfg.fallSpeed * fallMul) * (0.8 + Math.random() * 0.4);
     slot.vz = wz + (Math.random() - 0.5) * (cfg.preset === 'starfield' ? 0.04 : 0.25);
     slot.roll = Math.random() * Math.PI * 2;
+    const spinMul = THREE.MathUtils.clamp(cfg.spinSpeed ?? 1, 0, 4.0);
     slot.rollSpeed =
-      cfg.preset === 'fog' || cfg.preset === 'clouds'
+      (cfg.preset === 'fog' || cfg.preset === 'clouds'
         ? (Math.random() - 0.5) * 0.1
-        : (Math.random() - 0.5) * 1.1;
+        : (Math.random() - 0.5) * 1.1) * spinMul;
     slot.seed = Math.random() * 100;
-    slot.sizeMul = 0.75 + Math.random() * 0.5;
+    const sVar = THREE.MathUtils.clamp(cfg.scaleVariation ?? 0.35, 0, 1.0);
+    slot.sizeMul = Math.max(0.25, 1 - sVar * 0.5 + Math.random() * sVar);
   }
 
   private spawnLeafParticle(isBurst: boolean): LeafParticle | null {
@@ -2649,7 +2984,8 @@ export class FxEmitterRuntime {
     }
     if (!slot) return null;
 
-    const r = Math.sqrt(Math.random()) * Math.max(0.6, cfg.areaRadius || 4.0);
+    const spreadMul = THREE.MathUtils.clamp(cfg.spreadScale ?? 1, 0.2, 4.0);
+    const r = Math.sqrt(Math.random()) * Math.max(0.4, (cfg.areaRadius || 4.0) * spreadMul);
     const a = Math.random() * Math.PI * 2;
     slot.alive = true;
     slot.age = 0;
@@ -2664,7 +3000,8 @@ export class FxEmitterRuntime {
     slot.vry = (Math.random() - 0.5) * cfg.tumbleSpeed * 2;
     slot.vrz = (Math.random() - 0.5) * cfg.tumbleSpeed * 2;
     const v = Math.max(0, Math.min(0.85, cfg.scaleVariation));
-    slot.scale = Math.max(0.08, cfg.startSize * (1 - v * 0.5 + Math.random() * v));
+    const sizeMul = THREE.MathUtils.clamp(cfg.sizeScale ?? 1, 0.2, 4.0);
+    slot.scale = Math.max(0.04, cfg.startSize * sizeMul * (1 - v * 0.5 + Math.random() * v));
     slot.seed = Math.random() * 100;
     slot.colorMix = Math.random();
     return slot;
@@ -3014,7 +3351,8 @@ export class FxEmitterRuntime {
     }
     if (!cfg.enabled || this.paused) return;
 
-    const safeDt = Math.min(0.06, Math.max(0.001, dt));
+    const timeMul = THREE.MathUtils.clamp(cfg.timeScale ?? 1, 0.1, 3.0);
+    const safeDt = Math.min(0.06, Math.max(0.001, dt)) * timeMul;
     this.elapsed += safeDt;
 
     // If custom mesh finished async loading into cache, upgrade fallingLeaves pool
@@ -3110,8 +3448,13 @@ export class FxEmitterRuntime {
       }
 
       p.age += dt;
+      const sizeMul = THREE.MathUtils.clamp(cfg.sizeScale ?? 1, 0.2, 4.0);
+      const opacityMul = THREE.MathUtils.clamp(cfg.opacity ?? 1, 0.05, 1.5);
+      const spreadMul = THREE.MathUtils.clamp(cfg.spreadScale ?? 1, 0.2, 4.0);
+      const spinMul = THREE.MathUtils.clamp(cfg.spinSpeed ?? 1, 0, 4.0);
       if (isWeather) {
-        const rad = Math.max(0.8, cfg.areaRadius);
+        const rad = Math.max(0.5, cfg.areaRadius * spreadMul);
+        const weight = THREE.MathUtils.clamp(cfg.particleWeight ?? 0.55, 0, 1.5);
         if (cfg.preset === 'fog' || cfg.preset === 'clouds' || cfg.preset === 'starfield') {
           if (cfg.preset === 'starfield') {
             p.x += Math.sin(this.elapsed * 0.1 + p.seed) * 0.02 * dt;
@@ -3120,7 +3463,7 @@ export class FxEmitterRuntime {
             p.x += (windX * 0.45 + Math.sin(this.elapsed * 0.35 + p.seed) * 0.18) * dt;
             p.z += (windZ * 0.45 + Math.cos(this.elapsed * 0.3 + p.seed) * 0.18) * dt;
             p.y += Math.sin(this.elapsed * 0.4 + p.seed) * 0.06 * dt;
-            p.roll += p.rollSpeed * dt;
+            p.roll += p.rollSpeed * spinMul * dt;
           }
           if (p.age >= p.life || Math.hypot(p.x, p.z) > rad * 1.45) {
             if (canEmit) {
@@ -3131,14 +3474,17 @@ export class FxEmitterRuntime {
             }
           }
         } else {
-          const swirl = cfg.preset === 'snow' ? cfg.turbulence * 0.85 : 0;
-          p.vx = windX + (swirl > 0 ? Math.sin(this.elapsed * 1.6 + p.seed) * swirl : 0);
-          p.vz = windZ + (swirl > 0 ? Math.cos(this.elapsed * 1.4 + p.seed) * swirl : 0);
-          p.vy = -Math.max(0.25, cfg.fallSpeed);
+          // Snow weight: low = airy feathery swirl drifting wide, high = fat wet heavy snow dropping fast
+          const snowFlutterDamp = cfg.preset === 'snow' ? Math.max(0.18, 1.25 - weight * 0.72) : 0;
+          const swirl = cfg.preset === 'snow' ? cfg.turbulence * 0.95 * snowFlutterDamp : 0;
+          const fallMul = cfg.preset === 'snow' ? 0.38 + weight * 1.2 : 1.0;
+          p.vx = windX * (cfg.preset === 'snow' ? 0.55 + snowFlutterDamp * 0.65 : 1) + (swirl > 0 ? Math.sin(this.elapsed * 1.6 + p.seed) * swirl : 0);
+          p.vz = windZ * (cfg.preset === 'snow' ? 0.55 + snowFlutterDamp * 0.65 : 1) + (swirl > 0 ? Math.cos(this.elapsed * 1.4 + p.seed) * swirl : 0);
+          p.vy = -Math.max(0.12, cfg.fallSpeed * fallMul);
           p.x += p.vx * dt;
           p.y += p.vy * dt;
           p.z += p.vz * dt;
-          p.roll += p.rollSpeed * dt;
+          p.roll += p.rollSpeed * spinMul * dt;
 
           if (p.y < -0.2 || Math.hypot(p.x, p.z) > rad * 1.55) {
             if (canEmit) {
@@ -3151,7 +3497,7 @@ export class FxEmitterRuntime {
 
         const t = Math.min(1, p.age / Math.max(0.1, p.life));
         let alpha =
-          cfg.preset === 'fog'
+          (cfg.preset === 'fog'
             ? 0.22
             : cfg.preset === 'clouds'
             ? 0.56
@@ -3159,22 +3505,27 @@ export class FxEmitterRuntime {
             ? 0.45 + 0.55 * Math.pow(Math.max(0, Math.sin(this.elapsed * 2.8 + p.seed * 3.1)), 2)
             : cfg.preset === 'rain'
             ? 0.72
-            : 0.88;
+            : 0.88) * opacityMul;
         if (cfg.preset === 'fog' || cfg.preset === 'clouds' || cfg.preset === 'starfield') {
           const fIn = Math.max(0.05, cfg.fadeIn);
           const fOut = Math.max(0.05, cfg.fadeOut);
           if (t < fIn) alpha *= t / fIn;
           else if (t > 1 - fOut) alpha *= (1 - t) / fOut;
         }
+        const snowPlumpMul = cfg.preset === 'snow' ? 0.8 + weight * 0.55 : 1.0;
         const sz =
           THREE.MathUtils.lerp(
             cfg.startSize,
             cfg.endSize,
             cfg.preset === 'fog' || cfg.preset === 'clouds' ? t : 0
-          ) * p.sizeMul;
+          ) *
+          p.sizeMul *
+          sizeMul *
+          snowPlumpMul;
 
         _colMix.copy(_colStart).lerp(_colEnd, cfg.preset === 'fog' || cfg.preset === 'clouds' ? t : 0.35);
-        if (cfg.preset === 'rain' && i % 6 === 0) {
+        const allowRainSplash = cfg.rainGroundSplash !== false && !cfg.customTextureDataUrl && (!cfg.spriteShape || cfg.spriteShape === 'default');
+        if (cfg.preset === 'rain' && allowRainSplash && i % 6 === 0) {
           // Every 6th rain particle renders as an expanding ground-level water splash ripple crown
           const splashCycle = (this.elapsed * 2.8 + p.seed) % 1.0;
           const splashSz = sz * (1.4 + splashCycle * 3.2);
@@ -3186,23 +3537,24 @@ export class FxEmitterRuntime {
           colors[o4] = _colMix.r;
           colors[o4 + 1] = _colMix.g;
           colors[o4 + 2] = _colMix.b;
-          colors[o4 + 3] = Math.max(0, (1.0 - splashCycle) * 0.78);
+          colors[o4 + 3] = Math.min(1, Math.max(0, (1.0 - splashCycle) * 0.78 * opacityMul));
           rolls[i] = 60.0; // triggers isGroundSplash branch in rainStreak TSL shader
           vels[o3] = 0;
           vels[o3 + 1] = 0;
           vels[o3 + 2] = 0;
           continue;
         }
+        const customRainSprite = cfg.preset === 'rain' && (Boolean(cfg.customTextureDataUrl) || Boolean(cfg.spriteShape && cfg.spriteShape !== 'default'));
         offsets[o3] = p.x;
         offsets[o3 + 1] = p.y;
         offsets[o3 + 2] = p.z;
-        scales[o2] = cfg.preset === 'rain' ? sz * 0.22 : cfg.preset === 'clouds' ? sz * 1.35 : sz;
-        scales[o2 + 1] = cfg.preset === 'rain' ? sz * 2.4 : cfg.preset === 'clouds' ? sz * 0.78 : sz;
+        scales[o2] = cfg.preset === 'rain' && !customRainSprite ? sz * 0.22 : cfg.preset === 'clouds' ? sz * 1.35 : sz;
+        scales[o2 + 1] = cfg.preset === 'rain' && !customRainSprite ? sz * 2.4 : cfg.preset === 'clouds' ? sz * 0.78 : sz;
         colors[o4] = _colMix.r;
         colors[o4 + 1] = _colMix.g;
         colors[o4 + 2] = _colMix.b;
-        colors[o4 + 3] = Math.max(0, alpha);
-        rolls[i] = cfg.preset === 'rain' ? 0 : p.roll;
+        colors[o4 + 3] = Math.min(1, Math.max(0, alpha));
+        rolls[i] = cfg.preset === 'rain' && !customRainSprite ? 0 : p.roll;
         vels[o3] = p.vx;
         vels[o3 + 1] = p.vy;
         vels[o3 + 2] = p.vz;
@@ -3268,7 +3620,7 @@ export class FxEmitterRuntime {
       p.x += p.vx * dt;
       p.y += p.vy * dt;
       p.z += p.vz * dt;
-      p.roll += p.rollSpeed * dt;
+      p.roll += p.rollSpeed * spinMul * dt;
 
       // Ground bounce for sparks, droplets, dust & impact hits
       if (
@@ -3302,24 +3654,27 @@ export class FxEmitterRuntime {
         // Twinkle shimmer on magic sparkles & spores
         alpha *= 0.72 + Math.sin(this.elapsed * 12 + p.seed) * 0.28;
       }
+      alpha *= opacityMul;
 
       const baseStart = isSplash ? cfg.splashSize : cfg.startSize;
       const baseEnd = isSplash ? cfg.splashSize * 0.35 : cfg.endSize;
-      const sz = Math.max(0.01, THREE.MathUtils.lerp(baseStart, baseEnd, lifeT) * p.sizeMul);
+      const sz = Math.max(0.01, THREE.MathUtils.lerp(baseStart, baseEnd, lifeT) * p.sizeMul * sizeMul);
 
       _colMix.copy(_colStart).lerp(_colEnd, lifeT);
 
       offsets[o3] = p.x;
       offsets[o3 + 1] = p.y;
       offsets[o3 + 2] = p.z;
+      const hasCustomImgOrShape = Boolean(cfg.customTextureDataUrl) || Boolean(cfg.spriteShape && cfg.spriteShape !== 'default');
       const isSparkPreset =
-        cfg.preset === 'sparks' ||
-        cfg.preset === 'combatSparks' ||
-        cfg.preset === 'electricSpellCast' ||
-        cfg.preset === 'plasmaRay' ||
-        cfg.preset === 'swordTrail' ||
-        cfg.preset === 'shootingStars' ||
-        cfg.preset === 'bloodMagicHit';
+        !hasCustomImgOrShape &&
+        (cfg.preset === 'sparks' ||
+          cfg.preset === 'combatSparks' ||
+          cfg.preset === 'electricSpellCast' ||
+          cfg.preset === 'plasmaRay' ||
+          cfg.preset === 'swordTrail' ||
+          cfg.preset === 'shootingStars' ||
+          cfg.preset === 'bloodMagicHit');
       scales[o2] = cfg.preset === 'auroraWisps' ? sz * 1.9 : isSparkPreset ? sz * 0.28 : sz;
       scales[o2 + 1] = cfg.preset === 'auroraWisps' ? sz * 0.55 : isSparkPreset ? sz * 0.92 : sz;
       colors[o4] = _colMix.r;
@@ -3387,9 +3742,10 @@ export class FxEmitterRuntime {
           lp.z += Math.sin(ang) * cfg.speed * (1 - lifeT * 0.5) * 0.45 * dt;
           lp.y += (cfg.speed * 0.35 - cfg.fallSpeed * 2.2 * lifeT) * dt;
         } else {
+          const weightMul = 0.45 + THREE.MathUtils.clamp(cfg.particleWeight ?? 0.55, 0, 1.5) * 0.95;
           lp.x += (windX + swayX) * dt;
           lp.z += (windZ + swayZ) * dt;
-          lp.y -= cfg.fallSpeed * (0.85 + Math.sin(swayPhase * 2) * 0.2) * dt;
+          lp.y -= cfg.fallSpeed * weightMul * (0.85 + Math.sin(swayPhase * 2) * 0.2) * dt;
           if (lp.y < floorY) lp.y = floorY;
         }
         lp.rx += lp.vrx * dt;
@@ -3459,7 +3815,8 @@ export class FxEmitterRuntime {
     const isButterfly = cfg.preset === 'butterflies' || cfg.preset === 'moths';
     const isDragonfly = cfg.preset === 'dragonflies';
     const isFirefly = cfg.preset === 'fireflies';
-    const radius = Math.max(0.5, cfg.roamRadius);
+    const spreadMul = THREE.MathUtils.clamp(cfg.spreadScale ?? 1, 0.2, 4.0);
+    const radius = Math.max(0.35, cfg.roamRadius * spreadMul);
     const maxH = isBird ? Math.min(6.0, radius * 0.45) : isDragonfly ? Math.min(1.8, radius * 0.45) : Math.min(3.2, radius * 0.85);
     const maxSpeed = Math.max(0.2, cfg.moveSpeed);
     const erratic = Math.max(0, cfg.erraticness);
@@ -3549,9 +3906,10 @@ export class FxEmitterRuntime {
     const canLand = isBird && Boolean(cfg.landingEnabled);
     const landFreq = THREE.MathUtils.clamp(cfg.landingFrequency ?? 0.35, 0.02, 1.0);
 
+    const sizeMul = THREE.MathUtils.clamp(cfg.sizeScale ?? 1, 0.2, 4.0);
     for (let i = 0; i < this.critters.length; i++) {
       const a = this.critters[i];
-      const sz = Math.max(0.05, cfg.critterSize * a.sizeMul);
+      const sz = Math.max(0.03, cfg.critterSize * sizeMul * a.sizeMul);
       const prevVx = a.vx;
       const prevVz = a.vz;
       let wingFoldBlend = 0; // 0 = flying outstretched, 1 = perched folded
@@ -3894,10 +4252,31 @@ export class FxEmitterRuntime {
         a.vz += a.x * (isFirefly ? 0.25 : 0.55) * dt;
 
         if (isButterfly) {
-          // Buoyant figure-8 / petal-weave meadow motion
-          a.vx += Math.sin(this.elapsed * 2.7 + a.phase * 2.1) * maxSpeed * 1.15 * dt;
-          a.vz += Math.cos(this.elapsed * 2.3 + a.phase * 1.7) * maxSpeed * 1.15 * dt;
-          a.vy += Math.sin(this.elapsed * 3.2 + a.phase) * maxSpeed * 0.55 * dt;
+          const path = cfg.butterflyPath ?? 'figure8';
+          if (path === 'orbit') {
+            // Graceful circular meadow orbit
+            const orbSpd = 1.6 + erratic * 0.5;
+            a.vx += (-a.z * orbSpd * 0.8 + Math.sin(this.elapsed * 2.0 + a.phase) * 0.35) * dt;
+            a.vz += (a.x * orbSpd * 0.8 + Math.cos(this.elapsed * 1.9 + a.phase) * 0.35) * dt;
+            a.vy += Math.sin(this.elapsed * 2.5 + a.phase) * maxSpeed * 0.42 * dt;
+          } else if (path === 'drift') {
+            // Gentle breeze-carried diagonal float
+            const wRad = THREE.MathUtils.degToRad(cfg.windAngle ?? 25);
+            const driftSpd = Math.max(0.4, cfg.windDrift || 0.7);
+            a.vx += (Math.cos(wRad) * driftSpd + Math.sin(this.elapsed * 1.8 + a.phase) * maxSpeed * 0.5) * dt;
+            a.vz += (Math.sin(wRad) * driftSpd + Math.cos(this.elapsed * 1.5 + a.phase) * maxSpeed * 0.5) * dt;
+            a.vy += Math.sin(this.elapsed * 2.2 + a.phase) * maxSpeed * 0.35 * dt;
+          } else if (path === 'wander') {
+            // Spontaneous darting between flowers
+            a.vx += Math.sin(this.elapsed * 4.4 + a.phase * 2.7) * Math.max(0.25, erratic) * maxSpeed * 1.6 * dt;
+            a.vz += Math.cos(this.elapsed * 4.1 + a.phase * 3.1) * Math.max(0.25, erratic) * maxSpeed * 1.6 * dt;
+            a.vy += Math.sin(this.elapsed * 3.4 + a.phase) * maxSpeed * 0.6 * dt;
+          } else {
+            // Buoyant figure-8 / petal-weave meadow motion (default)
+            a.vx += Math.sin(this.elapsed * 2.7 + a.phase * 2.1) * maxSpeed * 1.15 * dt;
+            a.vz += Math.cos(this.elapsed * 2.3 + a.phase * 1.7) * maxSpeed * 1.15 * dt;
+            a.vy += Math.sin(this.elapsed * 3.2 + a.phase) * maxSpeed * 0.55 * dt;
+          }
         } else if (cfg.preset === 'beesChasing') {
           // Aggressive surging chase pulses toward outer perimeter & back
           const lunge = Math.sin(this.elapsed * 2.4 + a.phase * 1.3);

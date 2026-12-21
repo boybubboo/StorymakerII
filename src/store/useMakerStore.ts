@@ -233,12 +233,14 @@ import {
   collectVoiceIdsFromConfig,
   getVoiceBlobRecord,
   getVoiceMeta,
+  listVoiceMetas,
   saveVoiceRecord,
 } from '../utils/audio/voiceVault';
 import {
   collectReferencedAudioIds,
   getAudioBlobRecord,
   getAudioMeta,
+  listAudioMetas,
   saveAudioRecord,
 } from '../utils/audio/audioVault';
 import {
@@ -251,11 +253,13 @@ import {
 } from '../utils/vaults/presetVault';
 import {
   buildProjectZipArchive,
+  collectStudioExtrasLocalStorage,
   compressMakerBundle,
   isZipArchiveFile,
   parseCharacterArchiveZip,
   readMakerFileAsText,
   readMakerZipAsBundleText,
+  restoreStudioExtrasLocalStorage,
   triggerBlobDownload,
   type CompressedMakerResult,
   type ZipAssetEntry,
@@ -310,6 +314,7 @@ import {
   removeContextualBindingFromVault,
   removePresetFromMotionVault,
   removeSequenceFromMotionVault,
+  saveMotionVault,
   syncMotionVaultFromProject,
   upsertContextualBindingInVault,
 } from '../utils/vaults/motionVault';
@@ -5004,6 +5009,14 @@ export function useMakerStore() {
           }
         }
 
+        if (parsed.motionVault && typeof parsed.motionVault === 'object') {
+          saveMotionVault(parsed.motionVault);
+        }
+
+        if (parsed.studioExtras && typeof parsed.studioExtras === 'object') {
+          restoreStudioExtrasLocalStorage(parsed.studioExtras as Record<string, string>);
+        }
+
         const imported: GameProject = migrateProject({
           ...proj,
           id: uid(),
@@ -5043,12 +5056,13 @@ export function useMakerStore() {
     [exportProjectJSON]
   );
 
-  const exportProjectZip = useCallback(
+  const buildProjectZipArchiveResult = useCallback(
     async (
       project: GameProject,
-      opts?: { includeAssets?: boolean; sharedBy?: string }
+      opts?: { includeAssets?: boolean; sharedBy?: string; includeAllVaults?: boolean }
     ): Promise<ZipProjectExportResult> => {
       const includeAssets = opts?.includeAssets ?? true;
+      const includeAllVaults = opts?.includeAllVaults ?? false;
       const assets: ZipAssetEntry[] = [];
       const textures: ZipTextureEntry[] = [];
       const voiceOvers: ZipVoiceEntry[] = [];
@@ -5056,8 +5070,13 @@ export function useMakerStore() {
 
       if (includeAssets) {
         const { usedIds, usedTexIds, usedVoiceIds, usedAudioIds } = collectProjectResourceIds(project);
-        const latestAssets = customAssetsRef.current;
-        for (const assetId of usedIds) {
+        const latestAssets = customAssetsRef.current.length > 0
+          ? customAssetsRef.current
+          : await listAssetMetas();
+        const targetAssetIds = includeAllVaults
+          ? new Set([...usedIds, ...latestAssets.map((a) => a.id)])
+          : usedIds;
+        for (const assetId of targetAssetIds) {
           const rawMeta = latestAssets.find((a) => a.id === assetId);
           if (!rawMeta) continue;
           const meta = enrichCustomAssetVoiceMeta(rawMeta);
@@ -5065,8 +5084,13 @@ export function useMakerStore() {
           if (!buffer) continue;
           assets.push({ meta, buffer });
         }
-        for (const texId of usedTexIds) {
-          const meta = customTextures.find((t) => t.id === texId);
+
+        const allTextures = includeAllVaults ? await listTextureMetas() : customTextures;
+        const targetTexIds = includeAllVaults
+          ? new Set([...usedTexIds, ...allTextures.map((t) => t.id)])
+          : usedTexIds;
+        for (const texId of targetTexIds) {
+          const meta = allTextures.find((t) => t.id === texId);
           if (!meta) continue;
           const rec = await getTextureBlobRecord(texId);
           if (!rec) continue;
@@ -5076,8 +5100,13 @@ export function useMakerStore() {
             buffer: rec.buffer,
           });
         }
-        for (const vid of usedVoiceIds) {
-          const meta = await getVoiceMeta(vid);
+
+        const allVoices = includeAllVaults ? await listVoiceMetas() : [];
+        const targetVoiceIds = includeAllVaults
+          ? new Set([...usedVoiceIds, ...allVoices.map((v) => v.id)])
+          : usedVoiceIds;
+        for (const vid of targetVoiceIds) {
+          const meta = (await getVoiceMeta(vid)) ?? allVoices.find((v) => v.id === vid) ?? null;
           const rec = await getVoiceBlobRecord(vid);
           if (!meta || !rec) continue;
           voiceOvers.push({
@@ -5086,9 +5115,17 @@ export function useMakerStore() {
             buffer: rec.buffer,
           });
         }
-        for (const aid of usedAudioIds) {
-          const meta = await getAudioMeta(aid);
-          if (!meta || meta.source === 'library') continue;
+
+        const allAudio = includeAllVaults ? await listAudioMetas() : [];
+        const targetAudioIds = includeAllVaults
+          ? new Set([
+              ...usedAudioIds,
+              ...allAudio.filter((a) => a.source !== 'library').map((a) => a.id),
+            ])
+          : usedAudioIds;
+        for (const aid of targetAudioIds) {
+          const meta = (await getAudioMeta(aid)) ?? allAudio.find((a) => a.id === aid) ?? null;
+          if (!meta || (meta.source === 'library' && !usedAudioIds.has(aid))) continue;
           const rec = await getAudioBlobRecord(aid);
           if (!rec) continue;
           audioClips.push({
@@ -5099,18 +5136,33 @@ export function useMakerStore() {
         }
       }
 
-      const result = await buildProjectZipArchive({
+      const motionVault = includeAllVaults ? await loadMotionVault() : null;
+      const studioExtras = includeAllVaults ? collectStudioExtrasLocalStorage() : null;
+
+      return await buildProjectZipArchive({
         project,
         sharedBy: opts?.sharedBy,
         assets,
         textures,
         voiceOvers,
         audioClips,
+        motionVault,
+        studioExtras,
       });
+    },
+    [collectProjectResourceIds, customTextures]
+  );
+
+  const exportProjectZip = useCallback(
+    async (
+      project: GameProject,
+      opts?: { includeAssets?: boolean; sharedBy?: string; includeAllVaults?: boolean }
+    ): Promise<ZipProjectExportResult> => {
+      const result = await buildProjectZipArchiveResult(project, opts);
       triggerBlobDownload(result.blob, result.filename);
       return result;
     },
-    [collectProjectResourceIds, customAssets, customTextures]
+    [buildProjectZipArchiveResult]
   );
 
   const importProjectFile = useCallback(
@@ -6639,6 +6691,7 @@ export function useMakerStore() {
     exportProjectJSON,
     importProjectJSON,
     exportCompressedMakerFile,
+    buildProjectZipArchiveResult,
     exportProjectZip,
     importProjectFile,
     importSavedCharacterZip,

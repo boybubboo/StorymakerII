@@ -37,6 +37,7 @@ import { ExportProjectZipModal } from './ExportProjectZipModal';
 import { LoadSaveHubModal, type LoadSaveHubCategory } from './LoadSaveHubModal';
 import { SaveCharacterModal } from './SaveCharacterModal';
 import { IdeasModal } from './IdeasModal';
+import { QuickSaveControl } from './QuickSaveControl';
 import { ThemeToggle } from '../ui/MakerUI';
 import { MonsterBuilderModal } from '../character/MonsterBuilderModal';
 import { PostProcessingMenuModal } from '../world/PostProcessingMenuModal';
@@ -392,6 +393,8 @@ export const EditorShell: React.FC<{ store: MakerStore }> = ({ store }) => {
               >
                 Settings
               </button>
+
+              <QuickSaveControl store={store} />
 
               <button
                 type="button"

@@ -416,31 +416,141 @@ function createDandelionYellowGeometry(): THREE.BufferGeometry {
   return mergeColoredParts(parts);
 }
 
-/** 6b. Dandelion Seed Puffballs (fluffy white blowballs) */
+/** 6b. Dandelion Seed Puffballs (stylized botanical blowballs with green curved stems, fine white radial spokes & 4-prong cupped crowns) */
 function createDandelionPuffGeometry(): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
-  const puffs: Array<[number, number, number, number, number]> = [
-    [0.0, 0.0, 0.42, 0.07, -0.06],
-    [-0.09, 0.07, 0.34, -0.11, 0.09],
-    [0.08, -0.06, 0.37, 0.09, 0.08],
-  ];
-  for (const [ox, oz, h, tx, tz] of puffs) {
-    const stem = new THREE.CylinderGeometry(0.006, 0.009, h, 5);
-    stem.translate(0, h * 0.5, 0);
-    stem.rotateX(tx);
-    stem.rotateZ(tz);
-    stem.translate(ox, 0, oz);
-    parts.push(prepGeoForColorMerge(stem, '#5D9842'));
-    stem.dispose();
+  const goldenAngle = Math.PI * (3 - Math.sqrt(5));
+  const tmpUp = new THREE.Vector3(0, 1, 0);
+  const tmpDir = new THREE.Vector3();
+  const tmpTanA = new THREE.Vector3();
+  const tmpTanB = new THREE.Vector3();
+  const tmpTip = new THREE.Vector3();
+  const tmpProng = new THREE.Vector3();
 
-    const puff = new THREE.SphereGeometry(0.068, 10, 7);
-    puff.translate(0, h + 0.018, 0);
-    puff.rotateX(tx);
-    puff.rotateZ(tz);
-    puff.translate(ox, 0, oz);
-    parts.push(prepGeoForColorMerge(puff, '#FFFFFF'));
-    puff.dispose();
+  const pushTri = (
+    arr: number[],
+    ax: number, ay: number, az: number,
+    bx: number, by: number, bz: number,
+    cx: number, cy: number, cz: number
+  ) => {
+    arr.push(ax, ay, az, bx, by, bz, cx, cy, cz);
+  };
+
+  const puffs: Array<[number, number, number, number, number, number, number]> = [
+    // [ox, oz, height, curveX, curveZ, spokeCount, baseRadius]
+    [0.0, 0.0, 0.44, 0.045, -0.025, 20, 0.074],
+    [-0.095, 0.07, 0.35, -0.045, 0.032, 15, 0.062],
+    [0.088, -0.065, 0.39, 0.04, 0.035, 15, 0.066],
+  ];
+
+  for (let pIdx = 0; pIdx < puffs.length; pIdx++) {
+    const [ox, oz, h, curveX, curveZ, spokeCount, baseRadius] = puffs[pIdx];
+    const headX = ox + curveX;
+    const headY = h;
+    const headZ = oz + curveZ;
+
+    // 1. Gently curved slender green stem (matches the graceful botanical stem curve)
+    const stemCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(ox, 0, oz),
+      new THREE.Vector3(ox + curveX * 0.22, h * 0.38, oz + curveZ * 0.22),
+      new THREE.Vector3(ox + curveX * 0.68, h * 0.72, oz + curveZ * 0.68),
+      new THREE.Vector3(headX, headY, headZ),
+    ]);
+    const stemGeo = new THREE.TubeGeometry(stemCurve, 5, 0.0052, 4, false);
+    parts.push(prepGeoForColorMerge(stemGeo, '#53943E'));
+    stemGeo.dispose();
+
+    // 2. Tiny dark olive-green central receptacle hub where all spokes meet
+    const hub = new THREE.OctahedronGeometry(0.0115, 0);
+    hub.translate(headX, headY, headZ);
+    parts.push(prepGeoForColorMerge(hub, '#456032'));
+    hub.dispose();
+
+    // 3. Radial Fibonacci-distributed fine white spokes with dainty 4-pronged cupped parachute tips
+    const spokePositions: number[] = [];
+    for (let i = 0; i < spokeCount; i++) {
+      // Slightly open Fibonacci sphere so the lower side clears the stem naturally
+      const t = (i + 0.5) / spokeCount;
+      const y = 1 - t * 1.82;
+      const rRing = Math.sqrt(Math.max(0, 1 - y * y));
+      const theta = goldenAngle * i + pIdx * 1.13;
+      tmpDir.set(Math.cos(theta) * rRing, y, Math.sin(theta) * rRing).normalize();
+
+      // Subtle natural length ripple for an organic airy botanical silhouette
+      const lenVar = 0.88 + 0.24 * (0.5 + 0.5 * Math.sin(i * 2.37 + pIdx * 1.9));
+      const spokeLen = baseRadius * lenVar;
+
+      // Stable orthonormal tangent basis around this spoke direction
+      if (Math.abs(tmpDir.y) > 0.92) {
+        tmpTanA.set(1, 0, 0).cross(tmpDir).normalize();
+      } else {
+        tmpTanA.copy(tmpUp).cross(tmpDir).normalize();
+      }
+      tmpTanB.copy(tmpDir).cross(tmpTanA).normalize();
+
+      tmpTip.set(
+        headX + tmpDir.x * spokeLen,
+        headY + tmpDir.y * spokeLen,
+        headZ + tmpDir.z * spokeLen
+      );
+
+      // Ultra-slender white radial stalk (2-triangle tapered ribbon)
+      const wBase = 0.0021;
+      const wTip = 0.0014;
+      const bx0 = headX - tmpTanA.x * wBase;
+      const by0 = headY - tmpTanA.y * wBase;
+      const bz0 = headZ - tmpTanA.z * wBase;
+      const bx1 = headX + tmpTanA.x * wBase;
+      const by1 = headY + tmpTanA.y * wBase;
+      const bz1 = headZ + tmpTanA.z * wBase;
+
+      const tx0 = tmpTip.x - tmpTanA.x * wTip;
+      const ty0 = tmpTip.y - tmpTanA.y * wTip;
+      const tz0 = tmpTip.z - tmpTanA.z * wTip;
+      const tx1 = tmpTip.x + tmpTanA.x * wTip;
+      const ty1 = tmpTip.y + tmpTanA.y * wTip;
+      const tz1 = tmpTip.z + tmpTanA.z * wTip;
+
+      pushTri(spokePositions, bx0, by0, bz0, bx1, by1, bz1, tx1, ty1, tz1);
+      pushTri(spokePositions, bx0, by0, bz0, tx1, ty1, tz1, tx0, ty0, tz0);
+
+      // 4 delicate splayed crown prongs radiating like a tiny cupped flower/parachute at each spoke tip
+      const prongLen = 0.014 + 0.003 * lenVar;
+      const prongHalfW = 0.0017;
+      for (let k = 0; k < 4; k++) {
+        const a = (k / 4) * Math.PI * 2 + i * 0.41;
+        const ca = Math.cos(a);
+        const sa = Math.sin(a);
+        // Side vector for this prong's base width
+        const sx = (-sa * tmpTanA.x + ca * tmpTanB.x) * prongHalfW;
+        const sy = (-sa * tmpTanA.y + ca * tmpTanB.y) * prongHalfW;
+        const sz = (-sa * tmpTanA.z + ca * tmpTanB.z) * prongHalfW;
+        // Outward-and-forward cupped tip direction
+        tmpProng
+          .set(
+            tmpDir.x * 0.66 + (ca * tmpTanA.x + sa * tmpTanB.x) * 0.75,
+            tmpDir.y * 0.66 + (ca * tmpTanA.y + sa * tmpTanB.y) * 0.75,
+            tmpDir.z * 0.66 + (ca * tmpTanA.z + sa * tmpTanB.z) * 0.75
+          )
+          .normalize();
+        pushTri(
+          spokePositions,
+          tmpTip.x - sx, tmpTip.y - sy, tmpTip.z - sz,
+          tmpTip.x + sx, tmpTip.y + sy, tmpTip.z + sz,
+          tmpTip.x + tmpProng.x * prongLen,
+          tmpTip.y + tmpProng.y * prongLen,
+          tmpTip.z + tmpProng.z * prongLen
+        );
+      }
+    }
+
+    const spokeGeo = new THREE.BufferGeometry();
+    spokeGeo.setAttribute('position', new THREE.Float32BufferAttribute(spokePositions, 3));
+    spokeGeo.computeVertexNormals();
+    parts.push(prepGeoForColorMerge(spokeGeo, '#FFFFFF'));
+    spokeGeo.dispose();
   }
+
   return mergeColoredParts(parts);
 }
 

@@ -34,6 +34,74 @@ const SHAFT_COLOR_SWATCHES = [
   { hex: '#FFD090', label: 'Lamp / Bulb' },
 ];
 
+interface DustPreset {
+  id: 'specks' | 'pollen' | 'bokeh';
+  label: string;
+  hint: string;
+  patch: Pick<
+    StoryLightShaft,
+    'dustEnabled' | 'dustDensity' | 'dustSize' | 'dustSpeed' | 'dustRandomness' | 'dustConfineToShaft'
+  >;
+}
+
+const DUST_PRESETS: DustPreset[] = [
+  {
+    id: 'specks',
+    label: 'Fine Specks',
+    hint: 'Delicate floating specks inside the shaft',
+    patch: {
+      dustEnabled: true,
+      dustDensity: 0.75,
+      dustSize: 0.24,
+      dustSpeed: 0.35,
+      dustRandomness: 0.55,
+      dustConfineToShaft: true,
+    },
+  },
+  {
+    id: 'pollen',
+    label: 'Golden Pollen',
+    hint: 'Lively sunlit woodland pollen drifting softly',
+    patch: {
+      dustEnabled: true,
+      dustDensity: 1.05,
+      dustSize: 0.48,
+      dustSpeed: 0.5,
+      dustRandomness: 0.95,
+      dustConfineToShaft: true,
+    },
+  },
+  {
+    id: 'bokeh',
+    label: 'Soft Bokeh',
+    hint: 'Lush glowing orbs floating gently through the scene',
+    patch: {
+      dustEnabled: true,
+      dustDensity: 0.6,
+      dustSize: 1.05,
+      dustSpeed: 0.25,
+      dustRandomness: 0.7,
+      dustConfineToShaft: false,
+    },
+  },
+];
+
+function getActiveDustPresetId(shaft: StoryLightShaft): DustPreset['id'] | null {
+  for (const preset of DUST_PRESETS) {
+    const p = preset.patch;
+    if (
+      Math.abs((shaft.dustDensity ?? 0) - p.dustDensity) < 0.03 &&
+      Math.abs((shaft.dustSize ?? 0) - p.dustSize) < 0.03 &&
+      Math.abs((shaft.dustSpeed ?? 0) - p.dustSpeed) < 0.03 &&
+      Math.abs((shaft.dustRandomness ?? 0) - p.dustRandomness) < 0.03 &&
+      Boolean(shaft.dustConfineToShaft) === p.dustConfineToShaft
+    ) {
+      return preset.id;
+    }
+  }
+  return null;
+}
+
 export interface StoryShaftDrawState {
   shaftId: string;
   step: 'target' | 'source';
@@ -173,6 +241,8 @@ export const StoryRightLightShaftInspector: React.FC<StoryRightLightShaftInspect
   onCancelDrawShaft,
 }) => {
   const [textureOpen, setTextureOpen] = useState(false);
+  const [dustTuneOpen, setDustTuneOpen] = useState(false);
+  const activeDustPresetId = getActiveDustPresetId(shaft);
   const isDrawingThis = shaftDrawState?.shaftId === shaft.id;
   const anchoredChar = shaft.anchorItemId
     ? characterItems.find((c) => c.id === shaft.anchorItemId) ?? null
@@ -512,7 +582,114 @@ export const StoryRightLightShaftInspector: React.FC<StoryRightLightShaftInspect
         />
       </div>
 
-      {/* Collapsible Texture & Dust Drawer */}
+      {/* Atmospheric Dust — dedicated card with one-click looks & optional fine-tune */}
+      <div className="p-2.5 rounded-xl bg-[#D1E2CE]/75 dark:bg-[#0F1C14] border-2 border-[#365B43] space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wider text-emerald-900 dark:text-[#F3C454]">
+            <Sparkles size={12} />
+            <span>Atmospheric Dust</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => onUpdateShaft(shaft.id, { dustEnabled: !shaft.dustEnabled })}
+            className={`px-2 py-0.5 rounded text-[10px] font-black uppercase ${EMBOSSED_TAB_BASE} ${
+              shaft.dustEnabled ? EMBOSSED_TAB_GREEN : EMBOSSED_TAB_DARK
+            }`}
+          >
+            {shaft.dustEnabled ? 'On' : 'Off'}
+          </button>
+        </div>
+
+        {shaft.dustEnabled && (
+          <div className="space-y-2">
+            <div className="grid grid-cols-3 gap-1">
+              {DUST_PRESETS.map((preset) => {
+                const active = activeDustPresetId === preset.id;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    title={preset.hint}
+                    onClick={() => onUpdateShaft(shaft.id, preset.patch)}
+                    className={`py-1.5 px-1 rounded-lg text-[10px] font-extrabold text-center leading-tight ${EMBOSSED_TAB_BASE} ${
+                      active ? EMBOSSED_TAB_YELLOW : EMBOSSED_TAB_DARK
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setDustTuneOpen((o) => !o)}
+              aria-expanded={dustTuneOpen}
+              className="w-full px-1.5 py-1 rounded-lg flex items-center justify-between gap-2 text-left hover:bg-black/5 dark:hover:bg-white/5 transition-colors"
+            >
+              <span className="inline-flex items-center gap-1 text-[10px] font-extrabold text-emerald-900 dark:text-[#DCE8DC]">
+                {dustTuneOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                <span>Fine-Tune</span>
+              </span>
+              <span className="text-[10px] font-semibold text-slate-600 dark:text-[#9CB0A3] tabular-nums">
+                Amt {shaft.dustDensity.toFixed(2)} · Size {shaft.dustSize.toFixed(2)}
+              </span>
+            </button>
+
+            {dustTuneOpen && (
+              <div className="pt-1.5 border-t border-[#365B43]/50 space-y-2">
+                <SliderNumericPair
+                  label="Dust Amount"
+                  value={shaft.dustDensity}
+                  min={0.05}
+                  max={2.0}
+                  step={0.05}
+                  onChange={(dustDensity) => onUpdateShaft(shaft.id, { dustDensity })}
+                />
+                <SliderNumericPair
+                  label="Dust Size (Fine ↔ Thick)"
+                  value={shaft.dustSize}
+                  min={0.12}
+                  max={1.8}
+                  step={0.02}
+                  onChange={(dustSize) => onUpdateShaft(shaft.id, { dustSize })}
+                />
+                <SliderNumericPair
+                  label="Flight Speed"
+                  value={shaft.dustSpeed}
+                  min={0}
+                  max={2.5}
+                  step={0.05}
+                  onChange={(dustSpeed) => onUpdateShaft(shaft.id, { dustSpeed })}
+                />
+                <SliderNumericPair
+                  label="Random Drift"
+                  value={shaft.dustRandomness}
+                  min={0}
+                  max={2.0}
+                  step={0.05}
+                  onChange={(dustRandomness) => onUpdateShaft(shaft.id, { dustRandomness })}
+                />
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateShaft(shaft.id, {
+                      dustConfineToShaft: !shaft.dustConfineToShaft,
+                    })
+                  }
+                  className={`w-full py-1 px-2 rounded-lg text-[10px] font-extrabold ${EMBOSSED_TAB_BASE} ${
+                    shaft.dustConfineToShaft ? EMBOSSED_TAB_YELLOW : EMBOSSED_TAB_DARK
+                  }`}
+                >
+                  Keep Dust Inside Shaft: {shaft.dustConfineToShaft ? 'On' : 'Off'}
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Collapsible Beam Texture Drawer */}
       <div className="rounded-xl bg-[#D1E2CE]/75 dark:bg-[#0F1C14] border-2 border-[#365B43] overflow-hidden">
         <button
           type="button"
@@ -522,12 +699,12 @@ export const StoryRightLightShaftInspector: React.FC<StoryRightLightShaftInspect
         >
           <span className="inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wider text-emerald-900 dark:text-[#F3C454] whitespace-nowrap shrink-0">
             {textureOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-            <span>Texture &amp; Dust</span>
+            <span>Beam Texture</span>
           </span>
           <span className="text-[10px] font-semibold text-slate-600 dark:text-[#9CB0A3] truncate tabular-nums">
             {shaft.dappleAmount > 0.01 ? `Dapple ${Math.round(shaft.dappleAmount * 100)}%` : 'Smooth'}
             {' · '}
-            {shaft.dustEnabled ? 'Dust On' : 'Dust Off'}
+            {shaft.shaftCount} {shaft.shaftCount === 1 ? 'beam' : 'beams'}
           </span>
         </button>
 
@@ -565,69 +742,6 @@ export const StoryRightLightShaftInspector: React.FC<StoryRightLightShaftInspect
               step={1}
               onChange={(shaftCount) => onUpdateShaft(shaft.id, { shaftCount })}
             />
-
-            <div className="pt-1.5 border-t border-[#365B43]/50 space-y-2">
-              <button
-                type="button"
-                onClick={() => onUpdateShaft(shaft.id, { dustEnabled: !shaft.dustEnabled })}
-                className={`w-full py-1.5 px-2 rounded-lg text-[10px] font-extrabold flex items-center justify-between ${EMBOSSED_TAB_BASE} ${
-                  shaft.dustEnabled ? EMBOSSED_TAB_GREEN : EMBOSSED_TAB_DARK
-                }`}
-              >
-                <span>Dust Motes</span>
-                <span>{shaft.dustEnabled ? 'On' : 'Off'}</span>
-              </button>
-
-              {shaft.dustEnabled && (
-                <div className="space-y-2">
-                  <SliderNumericPair
-                    label="Dust Amount"
-                    value={shaft.dustDensity}
-                    min={0.05}
-                    max={2.0}
-                    step={0.05}
-                    onChange={(dustDensity) => onUpdateShaft(shaft.id, { dustDensity })}
-                  />
-                  <SliderNumericPair
-                    label="Dust Size (Fine ↔ Thick)"
-                    value={shaft.dustSize}
-                    min={0.12}
-                    max={1.8}
-                    step={0.02}
-                    onChange={(dustSize) => onUpdateShaft(shaft.id, { dustSize })}
-                  />
-                  <SliderNumericPair
-                    label="Flight Speed"
-                    value={shaft.dustSpeed}
-                    min={0}
-                    max={2.5}
-                    step={0.05}
-                    onChange={(dustSpeed) => onUpdateShaft(shaft.id, { dustSpeed })}
-                  />
-                  <SliderNumericPair
-                    label="Random Drift"
-                    value={shaft.dustRandomness}
-                    min={0}
-                    max={2.0}
-                    step={0.05}
-                    onChange={(dustRandomness) => onUpdateShaft(shaft.id, { dustRandomness })}
-                  />
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onUpdateShaft(shaft.id, {
-                        dustConfineToShaft: !shaft.dustConfineToShaft,
-                      })
-                    }
-                    className={`w-full py-1 px-2 rounded-lg text-[10px] font-extrabold ${EMBOSSED_TAB_BASE} ${
-                      shaft.dustConfineToShaft ? EMBOSSED_TAB_YELLOW : EMBOSSED_TAB_DARK
-                    }`}
-                  >
-                    Keep Dust Inside Shaft: {shaft.dustConfineToShaft ? 'On' : 'Off'}
-                  </button>
-                </div>
-              )}
-            </div>
           </div>
         )}
       </div>

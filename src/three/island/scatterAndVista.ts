@@ -3702,7 +3702,7 @@ export function buildWeatherParticles(weather: GameLevel['weather']): THREE.Poin
     size: isStorm ? 0.28 : isRain ? 0.24 : isFireflies ? 0.30 : isLeaves ? 0.28 : 0.155,
     transparent: true,
     opacity: isStorm ? 0.74 : isRain ? 0.6 : isFireflies ? 0.92 : isSnow ? 1.0 : isLeaves ? 0.94 : 0.85,
-    alphaTest: isSnow || isLeaves ? 0.24 : 0,
+    alphaTest: isSnow || isLeaves ? 0.24 : isFireflies ? 0.015 : 0,
     blending: isFireflies ? THREE.AdditiveBlending : THREE.NormalBlending,
     depthWrite: false,
   });

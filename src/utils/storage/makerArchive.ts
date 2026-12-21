@@ -7,6 +7,55 @@ import type {
   VoiceClipMeta,
 } from '../../types/maker';
 import { arrayBufferToBase64 } from '../vaults/assetVault';
+import type { StoredMotionVault } from '../vaults/motionVault';
+
+/**
+ * Local-storage creative keys bundled into full project archives so voice cards,
+ * default character/eye/tongue/viseme presets, hair/tree styles, player builds,
+ * live face rig tuning/calibration, and custom FX/mechanism presets survive across devices.
+ */
+export const STUDIO_EXTRAS_STORAGE_KEYS = [
+  'maker.voiceCards.v1',
+  'maker.defaultCharacterPresets.v1',
+  'maker.defaultTreeStyles.v1',
+  'maker.customHairPresets.v1',
+  'maker.playerBuilds.v1',
+  'maker.playerExtArch.v1',
+  'maker.playerSurfaceDetails.v1',
+  'maker_live_face_rig_tuning_v1',
+  'maker_live_face_calibration_v1',
+  'maker_interaction_custom_presets_v1',
+  'maker_custom_fx_library_v1',
+] as const;
+
+export function collectStudioExtrasLocalStorage(): Record<string, string> {
+  const extras: Record<string, string> = {};
+  if (typeof localStorage === 'undefined') return extras;
+  for (const key of STUDIO_EXTRAS_STORAGE_KEYS) {
+    try {
+      const value = localStorage.getItem(key);
+      if (value !== null && value.length > 0) {
+        extras[key] = value;
+      }
+    } catch {
+      // Ignore unavailable storage slots
+    }
+  }
+  return extras;
+}
+
+export function restoreStudioExtrasLocalStorage(extras: Record<string, string> | undefined): void {
+  if (!extras || typeof localStorage === 'undefined') return;
+  const allowed = new Set<string>(STUDIO_EXTRAS_STORAGE_KEYS);
+  for (const [key, value] of Object.entries(extras)) {
+    if (!allowed.has(key) || typeof value !== 'string') continue;
+    try {
+      localStorage.setItem(key, value);
+    } catch {
+      // Ignore quota errors
+    }
+  }
+}
 
 export interface CompressedMakerResult {
   blob: Blob;
@@ -90,6 +139,8 @@ interface MakerZipManifest {
   textures: ZipManifestTextureRef[];
   voiceOvers: ZipManifestVoiceRef[];
   audioClips?: ZipManifestAudioRef[];
+  motionVaultFile?: string;
+  studioExtrasFile?: string;
 }
 
 function slugifySegment(value: string, fallback = 'item'): string {
@@ -177,12 +228,16 @@ export async function buildProjectZipArchive(params: {
   textures?: ZipTextureEntry[];
   voiceOvers?: ZipVoiceEntry[];
   audioClips?: ZipAudioEntry[];
+  motionVault?: StoredMotionVault | null;
+  studioExtras?: Record<string, string> | null;
 }): Promise<ZipProjectExportResult> {
   const { project, sharedBy } = params;
   const assets = params.assets ?? [];
   const textures = params.textures ?? [];
   const voiceOvers = params.voiceOvers ?? [];
   const audioClips = params.audioClips ?? [];
+  const motionVault = params.motionVault ?? null;
+  const studioExtras = params.studioExtras ?? null;
 
   const zip = new JSZip();
   const exportedAt = new Date().toISOString();
@@ -254,6 +309,30 @@ export async function buildProjectZipArchive(params: {
     });
   }
 
+  let motionVaultFile: string | undefined;
+  if (
+    motionVault &&
+    (motionVault.presets.length > 0 ||
+      motionVault.sequences.length > 0 ||
+      (motionVault.contextualObjectMotions?.length ?? 0) > 0 ||
+      Object.keys(motionVault.heroMotionSlots).length > 0 ||
+      Object.keys(motionVault.npcMotionSlots).length > 0 ||
+      Object.keys(motionVault.buddyMotionSlots).length > 0 ||
+      Object.keys(motionVault.baddieMotionSlots).length > 0)
+  ) {
+    motionVaultFile = 'motion-vault.json';
+    zip.file(motionVaultFile, JSON.stringify(motionVault, null, 2));
+    fileCount += 1;
+  }
+
+  let studioExtrasFile: string | undefined;
+  const studioExtrasCount = studioExtras ? Object.keys(studioExtras).length : 0;
+  if (studioExtras && studioExtrasCount > 0) {
+    studioExtrasFile = 'studio-extras.json';
+    zip.file(studioExtrasFile, JSON.stringify(studioExtras, null, 2));
+    fileCount += 1;
+  }
+
   const manifest: MakerZipManifest = {
     format: 'maker.zip.v1',
     app: 'Maker',
@@ -267,6 +346,8 @@ export async function buildProjectZipArchive(params: {
     textures: manifestTextures,
     voiceOvers: manifestVoices,
     ...(manifestAudio.length > 0 ? { audioClips: manifestAudio } : {}),
+    ...(motionVaultFile ? { motionVaultFile } : {}),
+    ...(studioExtrasFile ? { studioExtrasFile } : {}),
   };
 
   zip.file('manifest.json', JSON.stringify(manifest, null, 2));
@@ -300,10 +381,12 @@ export async function buildProjectZipArchive(params: {
     'Contents:',
     '  - project.json     Complete game state (levels, terrain, cast, rules, HUD)',
     '  - manifest.json    Archive metadata and binary asset index',
-    ...(assets.length > 0 ? ['  - assets/          Custom 3D .glb models'] : []),
+    ...(assets.length > 0 ? ['  - assets/          Custom 3D .glb models (characters, eyeballs, rigs, flora, props)'] : []),
     ...(textures.length > 0 ? ['  - textures/        Custom surface/foliage textures'] : []),
     ...(voiceOvers.length > 0 ? ['  - voiceovers/      Recorded dialogue & story voiceovers'] : []),
     ...(audioClips.length > 0 ? ['  - audio/           Custom & edited music and sound effects'] : []),
+    ...(motionVaultFile ? ['  - motion-vault.json Custom motions, sequences & contextual animation slots'] : []),
+    ...(studioExtrasFile ? ['  - studio-extras.json Voice cards, character/eye/tongue/viseme presets, hair/tree styles & face rig tuning'] : []),
     '',
     'To reopen this 3D adventure in Maker, click Open in the Project Browser and select this .zip file.',
     '',
@@ -461,6 +544,26 @@ export async function readMakerZipAsBundleText(file: File): Promise<string> {
     });
   }
 
+  let motionVault: StoredMotionVault | undefined;
+  const motionEntry = zip.file(manifest?.motionVaultFile || 'motion-vault.json');
+  if (motionEntry) {
+    try {
+      motionVault = JSON.parse(await motionEntry.async('text')) as StoredMotionVault;
+    } catch {
+      motionVault = undefined;
+    }
+  }
+
+  let studioExtras: Record<string, string> | undefined;
+  const extrasEntry = zip.file(manifest?.studioExtrasFile || 'studio-extras.json');
+  if (extrasEntry) {
+    try {
+      studioExtras = JSON.parse(await extrasEntry.async('text')) as Record<string, string>;
+    } catch {
+      studioExtras = undefined;
+    }
+  }
+
   return JSON.stringify({
     format: 'maker.game.v2',
     sharedBy: manifest?.sharedBy,
@@ -469,6 +572,8 @@ export async function readMakerZipAsBundleText(file: File): Promise<string> {
     ...(textures.length > 0 ? { textures } : {}),
     ...(voiceOvers.length > 0 ? { voiceOvers } : {}),
     ...(audioClips.length > 0 ? { audioClips } : {}),
+    ...(motionVault ? { motionVault } : {}),
+    ...(studioExtras ? { studioExtras } : {}),
   });
 }
 

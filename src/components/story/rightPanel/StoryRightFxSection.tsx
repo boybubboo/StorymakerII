@@ -23,6 +23,7 @@ import {
 import type {
   BirdFlightMode,
   BirdFlightPattern,
+  ButterflyPathPattern,
   FxEmitterConfig,
   FxEmitterPresetId,
   StoryAttachJoint,
@@ -38,6 +39,11 @@ import {
   EMBOSSED_TAB_GREEN,
   EMBOSSED_TAB_YELLOW,
 } from '../../world/DrawnWorldIcons';
+import {
+  FxQuickLooksBar,
+  FxTextureAndShapeCard,
+  FxUniversalControlsCard,
+} from '../../world/FxVisualControls';
 import { clampNum, STORY_ATTACH_JOINTS } from '../storyHelpers';
 import { SliderNumericPair, Vec3Inputs } from './StoryRightShared';
 
@@ -59,6 +65,13 @@ const FLIGHT_PATTERNS: { id: BirdFlightPattern; label: string }[] = [
 const FLIGHT_MODES: { id: BirdFlightMode; label: string }[] = [
   { id: 'random', label: 'Local Roam' },
   { id: 'directional', label: 'Directional Fly-By' },
+];
+
+const BUTTERFLY_PATHS: { id: ButterflyPathPattern; label: string }[] = [
+  { id: 'figure8', label: 'Figure-8' },
+  { id: 'orbit', label: 'Orbit' },
+  { id: 'drift', label: 'Drift' },
+  { id: 'wander', label: 'Wander' },
 ];
 
 export const StoryRightFxSection: React.FC<StoryRightFxSectionProps> = ({
@@ -353,6 +366,12 @@ export const StoryRightFxSection: React.FC<StoryRightFxSectionProps> = ({
               </div>
             </div>
 
+            {/* Quick Looks tailored to the selected FX */}
+            <FxQuickLooksBar
+              preset={cfg.preset}
+              onApply={(patch) => updateActiveConfig(patch)}
+            />
+
             {/* Colors & Glow (Shared across all FX types) */}
             <div className="grid grid-cols-2 gap-2">
               <label className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg bg-[#E6F0E4] dark:bg-[#0B1710] border border-[#365B43]">
@@ -440,6 +459,62 @@ export const StoryRightFxSection: React.FC<StoryRightFxSectionProps> = ({
                   unit="°"
                   onChange={(v) => updateActiveConfig({ wingFlapAmplitude: v })}
                 />
+
+                {(cfg.preset === 'butterflies' || cfg.preset === 'moths') && (
+                  <div className="p-2 rounded-lg bg-[#0B1710] border border-[#365B43]/80 space-y-2">
+                    <div className="text-[10px] font-black uppercase tracking-wider text-[#F3C454]">
+                      Butterfly Path &amp; Behavior
+                    </div>
+                    <div className="grid grid-cols-4 gap-1">
+                      {BUTTERFLY_PATHS.map((bp) => (
+                        <button
+                          key={bp.id}
+                          type="button"
+                          onClick={() => updateActiveConfig({ butterflyPath: bp.id })}
+                          className={`py-1 px-1 rounded text-[9px] font-black border ${
+                            (cfg.butterflyPath ?? 'figure8') === bp.id
+                              ? 'bg-[#F3C454] text-[#171C18] border-[#171C18]'
+                              : 'bg-[#15251B] text-[#DCE8DC] border-[#365B43]'
+                          }`}
+                        >
+                          {bp.label}
+                        </button>
+                      ))}
+                    </div>
+                    <label className="flex items-center justify-between gap-2 text-[11px] font-bold text-[#DCE8DC]">
+                      <span>Rest on Flowers</span>
+                      <input
+                        type="checkbox"
+                        checked={Boolean(cfg.landingEnabled)}
+                        onChange={(e) =>
+                          updateActiveConfig({ landingEnabled: e.target.checked })
+                        }
+                        className="accent-[#F3C454] w-4 h-4"
+                      />
+                    </label>
+                    <div className="grid grid-cols-4 gap-1">
+                      {[
+                        { label: 'Few (6)', count: 6 },
+                        { label: 'Group (12)', count: 12 },
+                        { label: 'Swarm (22)', count: 22 },
+                        { label: 'Cloud (36)', count: 36 },
+                      ].map((opt) => (
+                        <button
+                          key={opt.label}
+                          type="button"
+                          onClick={() => updateActiveConfig({ critterCount: opt.count })}
+                          className={`py-1 px-1 rounded text-[9px] font-bold border ${
+                            cfg.critterCount === opt.count
+                              ? 'bg-[#2BB673] text-[#07150D] border-[#07150D] font-black'
+                              : 'bg-[#15251B] text-[#9CB0A3] border-[#365B43]'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
 
                 {cfg.preset === 'birds' && (
                   <div className="p-2 rounded-lg bg-[#0B1710] border border-[#365B43]/80 space-y-2">
@@ -652,6 +727,22 @@ export const StoryRightFxSection: React.FC<StoryRightFxSectionProps> = ({
                   onChange={(v) => updateActiveConfig({ emitYaw: v })}
                 />
                 <SliderNumericPair
+                  label="Fade-In Fraction"
+                  value={cfg.fadeIn}
+                  min={0.02}
+                  max={0.48}
+                  step={0.02}
+                  onChange={(v) => updateActiveConfig({ fadeIn: v })}
+                />
+                <SliderNumericPair
+                  label="Fade-Out Fraction"
+                  value={cfg.fadeOut}
+                  min={0.05}
+                  max={0.85}
+                  step={0.05}
+                  onChange={(v) => updateActiveConfig({ fadeOut: v })}
+                />
+                <SliderNumericPair
                   label="Height Offset"
                   value={cfg.elevationY}
                   min={-1}
@@ -741,6 +832,23 @@ export const StoryRightFxSection: React.FC<StoryRightFxSectionProps> = ({
                   max={4}
                   step={0.1}
                   onChange={(v) => updateActiveConfig({ tumbleSpeed: v })}
+                />
+                <SliderNumericPair
+                  label="Flutter Frequency"
+                  value={cfg.swayFrequency}
+                  min={0.3}
+                  max={5}
+                  step={0.1}
+                  unit="Hz"
+                  onChange={(v) => updateActiveConfig({ swayFrequency: v })}
+                />
+                <SliderNumericPair
+                  label="Weight (Float ↔ Heavy)"
+                  value={cfg.particleWeight ?? 0.55}
+                  min={0.05}
+                  max={1.5}
+                  step={0.05}
+                  onChange={(v) => updateActiveConfig({ particleWeight: v })}
                 />
                 <SliderNumericPair
                   label="Piece Size"
@@ -834,6 +942,37 @@ export const StoryRightFxSection: React.FC<StoryRightFxSectionProps> = ({
                   step={0.05}
                   onChange={(v) => updateActiveConfig({ emissiveIntensity: v })}
                 />
+                {cfg.preset === 'snow' && (
+                  <>
+                    <SliderNumericPair
+                      label="Snow Weight (Light ↔ Wet)"
+                      value={cfg.particleWeight ?? 0.55}
+                      min={0.05}
+                      max={1.5}
+                      step={0.05}
+                      onChange={(v) => updateActiveConfig({ particleWeight: v })}
+                    />
+                    <SliderNumericPair
+                      label="Swirl / Flutter"
+                      value={cfg.turbulence}
+                      min={0}
+                      max={2.6}
+                      step={0.05}
+                      onChange={(v) => updateActiveConfig({ turbulence: v })}
+                    />
+                  </>
+                )}
+                {cfg.preset === 'rain' && (
+                  <label className="flex items-center justify-between gap-2 text-[11px] font-bold text-slate-700 dark:text-[#DCE8DC]">
+                    <span>Ground Splash Ripples</span>
+                    <input
+                      type="checkbox"
+                      checked={cfg.rainGroundSplash !== false}
+                      onChange={(e) => updateActiveConfig({ rainGroundSplash: e.target.checked })}
+                      className="accent-[#F3C454] w-4 h-4"
+                    />
+                  </label>
+                )}
                 <SliderNumericPair
                   label="Base Height"
                   value={cfg.elevationY}
@@ -904,6 +1043,24 @@ export const StoryRightFxSection: React.FC<StoryRightFxSectionProps> = ({
           </div>
         )}
       </div>
+
+      {/* Custom Image Texture Upload & Stylized Particle Shape Picker */}
+      {activeLayer && cfg && (
+        <FxTextureAndShapeCard
+          cfg={cfg}
+          isCritter={controlGroup === 'wildlife'}
+          onPatch={updateActiveConfig}
+        />
+      )}
+
+      {/* Universal Particle FX Multipliers (Size, Spread, Opacity, Speed, Blend) */}
+      {activeLayer && cfg && (
+        <FxUniversalControlsCard
+          cfg={cfg}
+          isCritter={controlGroup === 'wildlife'}
+          onPatch={updateActiveConfig}
+        />
+      )}
 
       {/* Attachment Card: Character Bone or Scene Prop */}
       <div className="p-2.5 rounded-xl bg-[#D1E2CE]/75 dark:bg-[#0F1C14] border-2 border-[#365B43] space-y-2">

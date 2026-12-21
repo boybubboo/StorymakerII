@@ -10,11 +10,17 @@ import type { MakerStore } from '../../store/useMakerStore';
 import type {
   BirdFlightMode,
   BirdFlightPattern,
+  ButterflyPathPattern,
   FxEmitterCategory,
   FxEmitterConfig,
   FxEmitterPresetId,
   LevelEntity,
 } from '../../types/maker';
+import {
+  FxQuickLooksBar,
+  FxTextureAndShapeCard,
+  FxUniversalControlsCard,
+} from './FxVisualControls';
 
 interface FxEmitterInspectorProps {
   entity: LevelEntity;
@@ -225,6 +231,12 @@ export const FxEmitterInspector: React.FC<FxEmitterInspectorProps> = ({
           {presetMeta.summary}
         </p>
       </div>
+
+      {/* Quick Looks tailored to the selected FX */}
+      <FxQuickLooksBar
+        preset={cfg.preset}
+        onApply={(patch) => patchFx(patch, true)}
+      />
 
       {/* Placement Height & Performance Cap */}
       <div className="space-y-2.5 pt-2.5 border-t border-slate-200/60 dark:border-white/[0.06]">
@@ -834,6 +846,39 @@ export const FxEmitterInspector: React.FC<FxEmitterInspectorProps> = ({
             decimals={0}
             onChange={(v) => patchFx({ windAngle: v })}
           />
+          {cfg.preset === 'snow' && (
+            <>
+              <SliderRow
+                label="Snow Weight (Light ↔ Fat Wet)"
+                value={cfg.particleWeight ?? 0.55}
+                min={0.05}
+                max={1.5}
+                step={0.05}
+                onChange={(v) => patchFx({ particleWeight: v })}
+              />
+              <SliderRow
+                label="Swirl / Flutter"
+                value={cfg.turbulence}
+                min={0}
+                max={2.6}
+                step={0.05}
+                onChange={(v) => patchFx({ turbulence: v })}
+              />
+            </>
+          )}
+          {cfg.preset === 'rain' && (
+            <label className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-100 dark:bg-[#12151E] border border-slate-200/70 dark:border-white/[0.08] cursor-pointer">
+              <span className="text-xs font-bold text-slate-700 dark:text-[#D5DCF0]">
+                Ground Splash Ripples
+              </span>
+              <input
+                type="checkbox"
+                checked={cfg.rainGroundSplash !== false}
+                onChange={(e) => patchFx({ rainGroundSplash: e.target.checked }, true)}
+                className="accent-[#7C5CFF] w-4 h-4"
+              />
+            </label>
+          )}
           <SliderRow
             label={cfg.preset === 'fog' ? 'Mist Card Scale' : 'Particle Size'}
             value={cfg.startSize}
@@ -897,6 +942,48 @@ export const FxEmitterInspector: React.FC<FxEmitterInspectorProps> = ({
             decimals={0}
             onChange={(v) => patchFx({ critterCount: v })}
           />
+
+          {(cfg.preset === 'butterflies' || cfg.preset === 'moths') && (
+            <div className="space-y-2 pt-1">
+              <span className="block text-[11px] font-bold text-slate-600 dark:text-[#A5AEC4]">
+                Flight Path
+              </span>
+              <div className="grid grid-cols-4 gap-1">
+                {(
+                  [
+                    { id: 'figure8', label: 'Figure-8' },
+                    { id: 'orbit', label: 'Orbit' },
+                    { id: 'drift', label: 'Drift' },
+                    { id: 'wander', label: 'Wander' },
+                  ] as { id: ButterflyPathPattern; label: string }[]
+                ).map((bp) => (
+                  <button
+                    key={bp.id}
+                    type="button"
+                    onClick={() => patchFx({ butterflyPath: bp.id }, true)}
+                    className={`py-1 px-1 rounded-lg text-[10px] font-bold border transition-colors ${
+                      (cfg.butterflyPath ?? 'figure8') === bp.id
+                        ? 'bg-[#7C5CFF] text-white border-[#7C5CFF]'
+                        : 'bg-slate-100 dark:bg-[#12151E] border-slate-200/80 dark:border-white/[0.08] text-slate-600 dark:text-[#A5AEC4]'
+                    }`}
+                  >
+                    {bp.label}
+                  </button>
+                ))}
+              </div>
+              <label className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-100 dark:bg-[#12151E] border border-slate-200/70 dark:border-white/[0.08] cursor-pointer">
+                <span className="text-xs font-bold text-slate-700 dark:text-[#D5DCF0]">
+                  Rest on Flowers
+                </span>
+                <input
+                  type="checkbox"
+                  checked={Boolean(cfg.landingEnabled)}
+                  onChange={(e) => patchFx({ landingEnabled: e.target.checked }, true)}
+                  className="accent-[#7C5CFF] w-4 h-4"
+                />
+              </label>
+            </div>
+          )}
 
           {cfg.preset === 'birds' && (
             <div className="space-y-2.5 pt-1">
@@ -1174,6 +1261,23 @@ export const FxEmitterInspector: React.FC<FxEmitterInspectorProps> = ({
             />
           )}
         </div>
+      )}
+      {/* Custom Image Texture Upload & Built-in Particle Shape Picker */}
+      {!isArcane && !isLightning && (
+        <FxTextureAndShapeCard
+          cfg={cfg}
+          isCritter={isCritter}
+          onPatch={(patch) => patchFx(patch, true)}
+        />
+      )}
+
+      {/* Universal Particle FX Multipliers */}
+      {!isArcane && !isLightning && (
+        <FxUniversalControlsCard
+          cfg={cfg}
+          isCritter={isCritter}
+          onPatch={(patch) => patchFx(patch, false)}
+        />
       )}
     </div>
   );

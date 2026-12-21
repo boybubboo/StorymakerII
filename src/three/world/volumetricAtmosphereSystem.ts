@@ -190,22 +190,24 @@ export class VolumetricAtmosphereSystem {
 
     mat.colorNode = Fn(() => {
       const p = uv().sub(0.5).mul(2.0);
-      const r = length(p);
-      const radialGlow = pow(max(float(0.0), float(1.0).sub(r)), float(2.0));
+      const r2 = dot(p, p);
+      // Strict circular zero-cutoff inside the quad perimeter eliminates faint square edges
+      const edgeMask = smoothstep(float(0.76), float(0.14), r2);
+      const radialGlow = pow(max(float(0.0), float(1.0).sub(length(p))), float(2.2)).mul(edgeMask);
 
       const viewVec = positionWorld.sub(cameraPosition);
       const dist = length(viewVec);
       const viewDir = normalize(viewVec.add(vec3(0.0001)));
       const forwardScatter = pow(max(float(0.0), dot(viewDir, uSunDir).mul(0.5).add(0.5)), float(2.8));
 
-      const distFade = smoothstep(float(1.4), float(4.6), dist)
+      const distFade = smoothstep(float(1.8), float(4.6), dist)
         .mul(float(1.0).sub(smoothstep(float(16.0), float(26.0), dist)));
 
       // Warm golden-chartreuse drifting pollen glow in daylight, soft bioluminescent motes at night
       const goldenPollenTint = mix(vec3(1.0, 0.93, 0.56), uSunColor, 0.45);
       const dayTint = mix(uInscatterColor, goldenPollenTint, forwardScatter.mul(0.62).add(0.32));
       const nightTint = vec3(0.58, 0.88, 0.72);
-      const moteCol = mix(dayTint, nightTint, uNightFactor.mul(0.7));
+      const moteCol = mix(dayTint, nightTint, uNightFactor.mul(0.7)).mul(edgeMask).mul(distFade);
 
       const alpha = clamp(
         radialGlow

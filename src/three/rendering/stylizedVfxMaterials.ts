@@ -1288,8 +1288,8 @@ export function createSoftGroundLightPoolMesh(radius = 1.48): THREE.Mesh {
     mat.colorNode = Fn(() => {
       const p = uv().sub(vec2(0.5, 0.5)).mul(2.0);
       const r = length(p);
-      const falloff = pow(smoothstep(float(1.0), float(0.0), r), float(2.1));
-      const col = mix(vec3(1.0, 0.65, 0.22), vec3(1.0, 0.90, 0.56), smoothstep(float(0.65), float(0.0), r));
+      const falloff = pow(smoothstep(float(0.84), float(0.0), r), float(2.1));
+      const col = mix(vec3(1.0, 0.65, 0.22), vec3(1.0, 0.90, 0.56), smoothstep(float(0.65), float(0.0), r)).mul(falloff);
       return vec4(col, falloff.mul(0.28));
     })();
     _softGroundGlowMat = mat;

@@ -398,15 +398,18 @@ export function getSnowflakeSpriteTexture(): THREE.Texture {
   const ctx = canvas.getContext('2d');
   if (ctx) {
     const cx = size * 0.5;
-    // Crisp, tangible icy snow crystal flake with tight edge instead of a soft blurred sphere
-    const grad = ctx.createRadialGradient(cx, cx, 0, cx, cx, cx);
+    // Crisp, tangible icy snow crystal flake with tight edge & zero-padded border
+    const flakeR = cx * 0.82;
+    const grad = ctx.createRadialGradient(cx, cx, 0, cx, cx, flakeR);
     grad.addColorStop(0, 'rgba(255,255,255,1.0)');
-    grad.addColorStop(0.46, 'rgba(252,254,255,1.0)');
-    grad.addColorStop(0.64, 'rgba(238,247,255,0.94)');
-    grad.addColorStop(0.76, 'rgba(225,240,255,0.22)');
+    grad.addColorStop(0.5, 'rgba(252,254,255,1.0)');
+    grad.addColorStop(0.68, 'rgba(238,247,255,0.92)');
+    grad.addColorStop(0.84, 'rgba(225,240,255,0.2)');
     grad.addColorStop(1, 'rgba(220,238,255,0.0)');
     ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, size, size);
+    ctx.beginPath();
+    ctx.arc(cx, cx, flakeR, 0, Math.PI * 2);
+    ctx.fill();
 
     // Subtle crisp 6-point snow crystal glint inside the solid flake core
     ctx.save();

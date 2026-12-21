@@ -1324,6 +1324,18 @@ export type FxEmitterPresetId =
 
 export type BirdFlightPattern = 'wander' | 'vFormation' | 'flock' | 'circle';
 export type BirdFlightMode = 'random' | 'directional';
+export type ButterflyPathPattern = 'figure8' | 'orbit' | 'drift' | 'wander';
+export type FxBlendMode = 'auto' | 'normal' | 'additive';
+export type FxParticleSpriteShape =
+  | 'default'
+  | 'softDot'
+  | 'cartoonPuff'
+  | 'snowflake'
+  | 'star'
+  | 'heart'
+  | 'ring'
+  | 'spark'
+  | 'petal';
 export type FxEmitterSocket =
   | 'none'
   | 'rightPalm'
@@ -1352,6 +1364,23 @@ export interface FxEmitterConfig {
   startDelay?: number;
   emitDuration?: number;
   cyclePause?: number;
+
+  // Universal particle & FX appearance overrides (applies across FX types)
+  spriteShape?: FxParticleSpriteShape;
+  /** Self-contained PNG/JPG/WebP data URL for custom particle or wing artwork */
+  customTextureDataUrl?: string;
+  customTextureName?: string;
+  blendMode?: FxBlendMode;
+  opacity?: number; // 0.05..1.5 multiplier
+  sizeScale?: number; // 0.2..4.0 universal small-to-large multiplier
+  spreadScale?: number; // 0.2..4.0 universal compact-to-wide multiplier
+  timeScale?: number; // 0.1..3.0 universal speed multiplier
+  spinSpeed?: number; // 0..4.0 billboard roll/spin multiplier
+  stretchAmount?: number; // 0..2.5 velocity stretch override
+  /** 0 = light feathery floating flakes/petals, 1.5 = fat heavy wet snow/fast drop */
+  particleWeight?: number;
+  /** Toggle expanding ground splash rings on rain emitters */
+  rainGroundSplash?: boolean;
 
   // Classic & shared ballistic controls
   spawnRate: number;
@@ -1406,13 +1435,15 @@ export interface FxEmitterConfig {
   wingFlapAmplitude?: number;
   critterSize: number;
   glowEnabled: boolean;
+  /** Butterfly / moth flight path behavior */
+  butterflyPath?: ButterflyPathPattern;
   /** Bird flock pattern */
   flightPattern?: BirdFlightPattern;
   /** Bird random local roam vs directional fly-by */
   flightMode?: BirdFlightMode;
   /** Directional flight heading in degrees (0..360) */
   flightHeading?: number;
-  /** Whether birds occasionally descend and land on the ground */
+  /** Whether birds / butterflies occasionally descend and land on the ground */
   landingEnabled?: boolean;
   /** Probability/frequency of landing (0..1) */
   landingFrequency?: number;

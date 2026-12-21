@@ -9,6 +9,7 @@ import {
 import {
   Fn,
   abs,
+  cameraPosition,
   cameraWorldMatrix,
   clamp,
   cos,
@@ -893,10 +894,13 @@ export function buildMountainCaveInterior(
         float(1.0)
       );
 
-      // Soft circular bokeh dust particle shape
+      // Soft circular bokeh dust particle shape with strict zero-cutoff inside the quad edge
       const p = uv().sub(vec2(0.5, 0.5)).mul(2.0);
+      const r2 = dot(p, p);
+      const edgeMask = smoothstep(float(0.76), float(0.14), r2);
       const d = length(p);
-      const bokeh = pow(max(float(0.0), float(1.0).sub(d)), float(2.4));
+      const bokeh = pow(max(float(0.0), float(1.0).sub(d)), float(2.4)).mul(edgeMask);
+      const nearFade = smoothstep(float(1.1), float(2.4), length(positionWorld.sub(cameraPosition)));
 
       // Motes react to the light shaft: glowing brightest in the central core of the beam
       // and fading to 0 as they approach the blurred outer boundary or top/bottom of the shaft!
@@ -910,9 +914,11 @@ export function buildMountainCaveInterior(
         vec3(baseCol.r, baseCol.g, baseCol.b),
         vec3(1.0, 0.98, 0.9),
         radialBeamReact.mul(0.65)
-      );
+      )
+        .mul(edgeMask)
+        .mul(nearFade);
       const alpha = clamp(
-        bokeh.mul(radialBeamReact).mul(verticalBeamReact).mul(glint).mul(0.85),
+        bokeh.mul(nearFade).mul(radialBeamReact).mul(verticalBeamReact).mul(glint).mul(0.85),
         float(0.0),
         float(0.95)
       );

@@ -1161,13 +1161,15 @@ function getSharedStarSpriteTexture(): THREE.CanvasTexture | null {
   canvas.height = 64;
   const ctx = canvas.getContext('2d');
   if (ctx) {
-    const grad = ctx.createRadialGradient(32, 32, 0, 32, 32, 30);
+    const grad = ctx.createRadialGradient(32, 32, 0, 32, 32, 23);
     grad.addColorStop(0.0, 'rgba(255,255,255,1.0)');
-    grad.addColorStop(0.22, 'rgba(255,255,255,0.92)');
-    grad.addColorStop(0.55, 'rgba(220,235,255,0.28)');
+    grad.addColorStop(0.24, 'rgba(255,255,255,0.92)');
+    grad.addColorStop(0.58, 'rgba(220,235,255,0.24)');
     grad.addColorStop(1.0, 'rgba(200,220,255,0.0)');
     ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, 64, 64);
+    ctx.beginPath();
+    ctx.arc(32, 32, 23, 0, Math.PI * 2);
+    ctx.fill();
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;

@@ -702,13 +702,18 @@ function createToonGradientTexture(): THREE.DataTexture {
 
 function createGlowSpriteTexture(): THREE.CanvasTexture {
   const size = 64;
+  const half = size / 2;
+  const radius = half * 0.76;
   const [canvas, ctx] = makeTileCanvas(size);
-  const grad = ctx.createRadialGradient(size / 2, size / 2, 1, size / 2, size / 2, size / 2);
+  const grad = ctx.createRadialGradient(half, half, 0.5, half, half, radius);
   grad.addColorStop(0, 'rgba(255,255,255,1)');
-  grad.addColorStop(0.35, 'rgba(255,244,180,0.8)');
-  grad.addColorStop(1, 'rgba(255,244,180,0)');
+  grad.addColorStop(0.28, 'rgba(255,244,180,0.82)');
+  grad.addColorStop(0.62, 'rgba(255,220,120,0.22)');
+  grad.addColorStop(1, 'rgba(255,200,90,0)');
   ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, size, size);
+  ctx.beginPath();
+  ctx.arc(half, half, radius, 0, Math.PI * 2);
+  ctx.fill();
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.needsUpdate = true;
