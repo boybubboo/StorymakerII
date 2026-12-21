@@ -5,6 +5,7 @@ import type {
   AudioClipMeta,
 } from '../../types/maker';
 import { audioBufferToWavArrayBuffer, extractWaveformPeaks } from './audioDsp';
+import { createWarmRoomImpulse } from './organicFoleyEngine';
 import { uid } from '../terrain';
 
 export type SynthLayerKind = 'oscillator' | 'noise' | 'fm';
@@ -55,38 +56,44 @@ export interface SynthPatchSpec {
 
 export const SYNTH_SFX_STARTER_PROMPTS: { label: string; prompt: string; retro?: boolean }[] = [
   {
-    label: 'Stone Gate Grind',
-    prompt: 'Heavy ancient stone gate grinding and rumbling open with gritty rock scrape and deep thud',
+    label: 'Water Splash',
+    prompt: 'Natural creek water splash with layered pink and white noise spray, rushing droplets, and soft bubbling tail',
   },
   {
-    label: '8-Bit Power Jump',
-    prompt: 'Retro 8-bit chiptune power jump with crisp arpeggiated square wave chirp',
-    retro: true,
+    label: 'Soft Footsteps',
+    prompt: 'Two gentle footsteps on woodland dirt and dry leaves using short filtered brown noise crunches',
   },
   {
-    label: 'Crystal Shatter',
-    prompt: 'Glassy ice crystal shattering into sparkling high metallic shards with cavern echo',
+    label: 'Rustling Leaves',
+    prompt: 'Breeze brushing through tree leaves with soft airy sweeping pink noise',
   },
   {
-    label: 'Arcane Portal Hum',
-    prompt: 'Mystical shimmering portal hum with warm pulsing bell harmonics and subtle airy shimmer loop',
+    label: 'Wooden Door Creak',
+    prompt: 'Warm old wooden cottage door gently creaking open and settling',
   },
   {
-    label: 'Laser Blaster Pew',
-    prompt: 'Retro arcade sci-fi laser blaster zap sweeping down fast with punchy grit',
-    retro: true,
+    label: 'Hearth Crackle',
+    prompt: 'Cozy campfire crackle with soft warm brown noise bed and tiny crisp pops',
   },
   {
-    label: 'Anvil Hammer Clang',
-    prompt: 'Blacksmith hammer striking hot steel anvil with metallic FM ring and spark hiss',
+    label: 'Gentle Wind Gust',
+    prompt: 'Soft outdoor wind swell rising and fading through tall grass',
   },
   {
-    label: 'Goblin Cackle',
-    prompt: 'Mischievous stylized goblin chuckling chirp with bouncy FM warble',
+    label: 'Fairy Chime',
+    prompt: 'Delicate storybook celesta chime rising softly with airy sparkle tail',
   },
   {
-    label: 'Quest Reward Chime',
-    prompt: 'Uplifting RPG treasure chime flourish rising in bright fifths with warm shimmer',
+    label: 'Cloth Whoosh',
+    prompt: 'Quick light fabric whoosh of a cloak or wing fluttering past',
+  },
+  {
+    label: 'Gentle Rain',
+    prompt: 'Soft rain and bubbling woodland creek ambience with tiny droplets',
+  },
+  {
+    label: 'Distant Thunder',
+    prompt: 'Warm rolling distant thunder rumble across a misty valley',
   },
 ];
 
@@ -95,43 +102,70 @@ function clamp(n: number, min: number, max: number): number {
 }
 
 const VALID_SFX_CATS = new Set([
+  'foley',
+  'footsteps',
+  'nature',
+  'whimsy',
+  'impact',
   'jump',
   'hit',
   'pickup',
   'magic',
-  'impact',
   'ui',
   'environment',
   'custom',
 ]);
+const VALID_AMBIENCE_CATS = new Set([
+  'forest',
+  'water',
+  'hearth',
+  'weather',
+  'night',
+  'room',
+  'custom',
+]);
 const VALID_MUSIC_CATS = new Set([
+  'warm',
+  'playful',
+  'calm',
+  'wonder',
+  'tense',
+  'ending',
   'adventure',
   'battle',
   'victory',
-  'calm',
   'mystery',
-  'tense',
   'custom',
 ]);
 const VALID_WAVES: OscillatorType[] = ['sine', 'triangle', 'sawtooth', 'square'];
 
 export function sanitizeSynthPatchSpec(
   raw: Record<string, unknown>,
-  fallbackName = 'AI Synth SFX',
-  forceRetro = false
+  fallbackName = 'Procedural Foley',
+  forceRetro = false,
+  promptHint = ''
 ): SynthPatchSpec {
-  const kind: AudioAssetKind = raw.kind === 'music' ? 'music' : 'sfx';
+  const kind: AudioAssetKind =
+    raw.kind === 'music' ? 'music' : raw.kind === 'ambience' ? 'ambience' : 'sfx';
   const rawCat = typeof raw.category === 'string' ? raw.category.trim().toLowerCase() : 'custom';
   const category: AudioCategory =
     kind === 'music'
-      ? (VALID_MUSIC_CATS.has(rawCat) ? (rawCat as AudioCategory) : 'adventure')
-      : (VALID_SFX_CATS.has(rawCat) ? (rawCat as AudioCategory) : 'custom');
+      ? VALID_MUSIC_CATS.has(rawCat)
+        ? (rawCat as AudioCategory)
+        : 'warm'
+      : kind === 'ambience'
+      ? VALID_AMBIENCE_CATS.has(rawCat)
+        ? (rawCat as AudioCategory)
+        : 'forest'
+      : VALID_SFX_CATS.has(rawCat)
+      ? (rawCat as AudioCategory)
+      : 'foley';
 
   const durationSec = clamp(Number(raw.durationSec ?? 0.65), 0.1, 10.0);
   const rawLayers = Array.isArray(raw.layers) ? raw.layers : [];
   const layers: SynthPatchLayer[] = [];
 
-  for (const entry of rawLayers.slice(0, 8)) {
+  for (const entry of rawLayers.slice(0, 12)) {
     if (!entry || typeof entry !== 'object') continue;
     const l = entry as Record<string, unknown>;
     const type: SynthLayerKind =
@@ -183,26 +217,169 @@ export function sanitizeSynthPatchSpec(
     });
   }
 
+  // Acoustic guard for organic/natural foley prompts so they never collapse into metallic FM/game thuds
+  const lowerPrompt = promptHint.toLowerCase();
+  const explicitlySynthetic =
+    forceRetro ||
+    /\b(8-bit|chiptune|retro|laser|blaster|robot|metal|anvil|clang|sword|gong|synth|arcade|sci-fi|beep|glitch)\b/.test(
+      lowerPrompt
+    );
+  const isNaturalOrganic =
+    !explicitlySynthetic &&
+    (raw.bitCrush === undefined || Number(raw.bitCrush) >= 12) &&
+    !/\b(metal|anvil|clang|robot|laser|blaster|sci-fi|8-bit|chiptune|retro|arcade|synth|alarm|siren)\b/.test(
+      lowerPrompt
+    );
+  const isWaterSplash =
+    !explicitlySynthetic && /\b(splash|splosh|plunge|puddle|water drop|water hit)\b/.test(lowerPrompt);
+
+  if (isNaturalOrganic) {
+    for (const layer of layers) {
+      if (layer.type === 'fm') {
+        layer.type = 'noise';
+        layer.noiseColor = isWaterSplash || /\b(water|rain|creek|stream|wind|leaf|leaves|cloth)\b/.test(lowerPrompt)
+          ? 'pink'
+          : 'brown';
+        layer.filterType = 'bandpass';
+        layer.filterFreqStart = clamp(layer.filterFreqStart, 450, 2600);
+        layer.filterFreqEnd = clamp(layer.filterFreqEnd, 280, 1800);
+        layer.filterQ = clamp(layer.filterQ, 0.5, 1.35);
+        layer.fmModDepth = 0;
+      } else if (layer.type === 'noise') {
+        // Hard cap Q on noise filters so sweeping bandpass never rings like banging metal!
+        layer.filterQ = clamp(layer.filterQ, 0.4, 1.5);
+        if (layer.filterType === 'none') {
+          layer.filterType = 'lowpass';
+          layer.filterFreqStart = 4200;
+          layer.filterFreqEnd = 2200;
+        }
+      } else if (layer.type === 'oscillator') {
+        layer.filterQ = clamp(layer.filterQ, 0.4, 2.0);
+        if (layer.waveform === 'square' || layer.waveform === 'sawtooth') {
+          layer.waveform = 'sine';
+        }
+        if (isWaterSplash && layer.freqStart < 220 && layer.freqEnd < 220) {
+          // Soften heavy low oscillator thuds so splash reads as water spray + bubbles
+          layer.gain = Math.min(layer.gain, 0.16);
+        }
+      }
+    }
+
+    if (isWaterSplash) {
+      const targetDur = Math.max(durationSec, 0.72);
+      const hasBrightSpray = layers.some(
+        (l) => l.type === 'noise' && l.filterFreqStart >= 1400 && l.durationSec >= 0.25
+      );
+      if (!hasBrightSpray) {
+        layers.unshift(
+          {
+            type: 'noise',
+            waveform: 'sine',
+            noiseColor: 'white',
+            startSec: 0,
+            durationSec: Math.min(0.14, targetDur),
+            freqStart: 1200,
+            freqEnd: 3200,
+            freqCurve: 'exponential',
+            filterType: 'highpass',
+            filterFreqStart: 1100,
+            filterFreqEnd: 2800,
+            filterQ: 0.9,
+            attackSec: 0.004,
+            decaySec: 0.06,
+            sustainLevel: 0.35,
+            releaseSec: 0.07,
+            gain: 0.62,
+            pan: 0,
+            detuneCents: 0,
+          },
+          {
+            type: 'noise',
+            waveform: 'sine',
+            noiseColor: 'pink',
+            startSec: 0.015,
+            durationSec: Math.min(0.75, targetDur - 0.015),
+            freqStart: 1800,
+            freqEnd: 520,
+            freqCurve: 'exponential',
+            filterType: 'bandpass',
+            filterFreqStart: 2200,
+            filterFreqEnd: 620,
+            filterQ: 0.85,
+            attackSec: 0.018,
+            decaySec: 0.26,
+            sustainLevel: 0.28,
+            releaseSec: 0.42,
+            gain: 0.68,
+            pan: 0,
+            detuneCents: 0,
+          }
+        );
+      }
+
+      const dropletCount = layers.filter(
+        (l) =>
+          l.type === 'oscillator' &&
+          l.waveform === 'sine' &&
+          l.freqEnd > l.freqStart &&
+          l.durationSec <= 0.14
+      ).length;
+      if (dropletCount < 2) {
+        const dropletSpecs = [
+          { start: 0.12, dur: 0.065, f0: 520, f1: 1280, pan: -0.25, gain: 0.18 },
+          { start: 0.24, dur: 0.055, f0: 680, f1: 1620, pan: 0.3, gain: 0.15 },
+          { start: 0.38, dur: 0.07, f0: 440, f1: 1080, pan: -0.1, gain: 0.14 },
+        ];
+        for (const d of dropletSpecs) {
+          if (layers.length >= 14) break;
+          if (d.start + d.dur <= durationSec) {
+            layers.push({
+              type: 'oscillator',
+              waveform: 'sine',
+              noiseColor: 'white',
+              startSec: d.start,
+              durationSec: d.dur,
+              freqStart: d.f0,
+              freqEnd: d.f1,
+              freqCurve: 'exponential',
+              filterType: 'none',
+              filterFreqStart: 2400,
+              filterFreqEnd: 2400,
+              filterQ: 0.8,
+              attackSec: 0.004,
+              decaySec: 0.025,
+              sustainLevel: 0.4,
+              releaseSec: 0.03,
+              gain: d.gain,
+              pan: d.pan,
+              detuneCents: 0,
+            });
+          }
+        }
+      }
+    }
+  }
+
   // Safety fallback layer if AI returned none
   if (layers.length === 0) {
     layers.push({
-      type: 'oscillator',
+      type: isNaturalOrganic ? 'noise' : 'oscillator',
       waveform: forceRetro ? 'square' : 'triangle',
-      noiseColor: 'white',
+      noiseColor: 'pink',
       startSec: 0,
       durationSec: Math.min(0.45, durationSec),
       freqStart: 320,
       freqEnd: 740,
       freqCurve: 'exponential',
-      filterType: 'lowpass',
-      filterFreqStart: 3200,
-      filterFreqEnd: 1400,
-      filterQ: 1.1,
+      filterType: isNaturalOrganic ? 'bandpass' : 'lowpass',
+      filterFreqStart: 2200,
+      filterFreqEnd: 760,
+      filterQ: 1.0,
       attackSec: 0.008,
       decaySec: 0.14,
       sustainLevel: 0.3,
       releaseSec: 0.22,
-      gain: 0.42,
+      gain: 0.48,
       pan: 0,
       detuneCents: 0,
     });
@@ -210,13 +387,14 @@ export function sanitizeSynthPatchSpec(
 
   const echoDelaySec = raw.echoDelaySec ? clamp(Number(raw.echoDelaySec), 0, 0.6) : 0;
   const echoFeedback = raw.echoFeedback ? clamp(Number(raw.echoFeedback), 0, 0.65) : 0;
-  const drive = raw.drive ? clamp(Number(raw.drive), 0, 1) : 0;
-  const bitCrush =
-    raw.bitCrush !== undefined
-      ? clamp(Math.round(Number(raw.bitCrush)), 4, 16)
-      : forceRetro
-      ? 6
-      : 16;
+  const drive = isNaturalOrganic ? 0 : raw.drive ? clamp(Number(raw.drive), 0, 1) : 0;
+  const bitCrush = isNaturalOrganic
+    ? 16
+    : raw.bitCrush !== undefined
+    ? clamp(Math.round(Number(raw.bitCrush)), 4, 16)
+    : forceRetro
+    ? 6
+    : 16;
 
   return {
     name:
@@ -235,7 +413,7 @@ export function sanitizeSynthPatchSpec(
     description:
       typeof raw.description === 'string' && raw.description.trim()
         ? raw.description.trim()
-        : 'Layered Web Audio synth patch',
+        : 'Layered procedural foley patch',
     layers,
     echoDelaySec,
     echoFeedback,
@@ -290,33 +468,35 @@ function createColoredNoiseBuffer(
 ): AudioBuffer {
   const sr = ctx.sampleRate;
   const len = Math.max(128, Math.ceil(durationSec * sr));
-  const buf = ctx.createBuffer(1, len, sr);
-  const data = buf.getChannelData(0);
+  const buf = ctx.createBuffer(2, len, sr);
 
-  if (color === 'brown') {
-    let lastOut = 0;
-    for (let i = 0; i < len; i++) {
-      const white = Math.random() * 2 - 1;
-      lastOut = (lastOut + 0.04 * white) / 1.04;
-      data[i] = Math.max(-1, Math.min(1, lastOut * 2.8));
-    }
-  } else if (color === 'pink') {
-    let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
-    for (let i = 0; i < len; i++) {
-      const white = Math.random() * 2 - 1;
-      b0 = 0.99886 * b0 + white * 0.0555179;
-      b1 = 0.99332 * b1 + white * 0.0750759;
-      b2 = 0.96900 * b2 + white * 0.1538520;
-      b3 = 0.86650 * b3 + white * 0.3104856;
-      b4 = 0.55000 * b4 + white * 0.5329522;
-      b5 = -0.7616 * b5 - white * 0.0168980;
-      const pink = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.11;
-      b6 = white * 0.115926;
-      data[i] = Math.max(-1, Math.min(1, pink));
-    }
-  } else {
-    for (let i = 0; i < len; i++) {
-      data[i] = Math.random() * 2 - 1;
+  for (let ch = 0; ch < 2; ch++) {
+    const data = buf.getChannelData(ch);
+    if (color === 'brown') {
+      let lastOut = 0;
+      for (let i = 0; i < len; i++) {
+        const white = Math.random() * 2 - 1;
+        lastOut = (lastOut + 0.032 * white) / 1.032;
+        data[i] = Math.max(-1, Math.min(1, lastOut * 3.0));
+      }
+    } else if (color === 'pink') {
+      let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
+      for (let i = 0; i < len; i++) {
+        const white = Math.random() * 2 - 1;
+        b0 = 0.99886 * b0 + white * 0.0555179;
+        b1 = 0.99332 * b1 + white * 0.0750759;
+        b2 = 0.96900 * b2 + white * 0.1538520;
+        b3 = 0.86650 * b3 + white * 0.3104856;
+        b4 = 0.55000 * b4 + white * 0.5329522;
+        b5 = -0.7616 * b5 - white * 0.0168980;
+        const pink = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.11;
+        b6 = white * 0.115926;
+        data[i] = Math.max(-1, Math.min(1, pink));
+      }
+    } else {
+      for (let i = 0; i < len; i++) {
+        data[i] = Math.random() * 2 - 1;
+      }
     }
   }
   return buf;
@@ -348,6 +528,7 @@ export async function renderSynthPatchToBuffer(
   const bus = ctx.createGain();
   bus.gain.setValueAtTime(0.9, 0);
 
+  const isCleanOrganic = (spec.bitCrush ?? 16) >= 15 && (spec.drive ?? 0) <= 0.03;
   let finalNode: AudioNode = bus;
   if (spec.drive && spec.drive > 0.03) {
     const shaper = ctx.createWaveShaper();
@@ -357,7 +538,32 @@ export async function renderSynthPatchToBuffer(
     finalNode = shaper;
   }
 
-  finalNode.connect(ctx.destination);
+  if (isCleanOrganic) {
+    // Gentle air lowpass smooths digital fizz; tiny warm room impulse binds layers naturally
+    const airSmooth = ctx.createBiquadFilter();
+    airSmooth.type = 'lowpass';
+    airSmooth.frequency.setValueAtTime(9800, 0);
+    airSmooth.Q.setValueAtTime(0.65, 0);
+    finalNode.connect(airSmooth);
+    finalNode = airSmooth;
+
+    const dryGain = ctx.createGain();
+    dryGain.gain.setValueAtTime(0.92, 0);
+    finalNode.connect(dryGain);
+    dryGain.connect(ctx.destination);
+
+    if (!spec.loop) {
+      const convolver = ctx.createConvolver();
+      convolver.buffer = createWarmRoomImpulse(ctx, 0.36, 4242);
+      const revWet = ctx.createGain();
+      revWet.gain.setValueAtTime(0.18, 0);
+      finalNode.connect(convolver);
+      convolver.connect(revWet);
+      revWet.connect(ctx.destination);
+    }
+  } else {
+    finalNode.connect(ctx.destination);
+  }
 
   if (spec.echoDelaySec && spec.echoDelaySec > 0.02 && (spec.echoFeedback ?? 0) > 0.02) {
     const delay = ctx.createDelay(1.0);

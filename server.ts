@@ -1055,6 +1055,253 @@ async function startServer(): Promise<void> {
     }
   });
 
+  app.post('/api/ai/revoice', async (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as {
+      audioBase64?: unknown;
+      mimeType?: unknown;
+      voice?: unknown;
+      personaStyle?: unknown;
+      language?: unknown;
+      preserveActing?: unknown;
+      scriptOverride?: unknown;
+      temperature?: unknown;
+      seed?: unknown;
+      apiKey?: unknown;
+    };
+
+    const audioAi = getAudioAi(body.apiKey);
+    if (!audioAi) {
+      res.status(422).json({
+        error:
+          'GEMINI_API_KEY is not configured on the server. Add your key in AI Preferences or Settings > Secrets.',
+      });
+      return;
+    }
+
+    const rawBase64 = typeof body.audioBase64 === 'string' ? body.audioBase64.trim() : '';
+    const audioBase64 = rawBase64.includes(',') ? rawBase64.split(',').pop()!.trim() : rawBase64;
+    if (audioBase64.length > 16 * 1024 * 1024) {
+      res.status(413).json({
+        error: 'Recording is too large to re-voice. Trim the clip to a shorter line first.',
+      });
+      return;
+    }
+
+    const scriptOverride =
+      typeof body.scriptOverride === 'string' ? body.scriptOverride.trim().slice(0, 2400) : '';
+    if (!audioBase64 && !scriptOverride) {
+      res.status(400).json({ error: 'Provide either a voice recording or a dialogue script.' });
+      return;
+    }
+
+    const rawMime = typeof body.mimeType === 'string' ? body.mimeType.trim().toLowerCase() : '';
+    const allowedAudioMimes = new Set([
+      'audio/wav',
+      'audio/wave',
+      'audio/x-wav',
+      'audio/mp3',
+      'audio/mpeg',
+      'audio/webm',
+      'audio/ogg',
+      'audio/mp4',
+      'audio/m4a',
+      'audio/x-m4a',
+      'audio/flac',
+      'audio/aac',
+    ]);
+    const baseMime = rawMime.split(';')[0].trim();
+    const mimeType = allowedAudioMimes.has(baseMime)
+      ? baseMime === 'audio/wave' || baseMime === 'audio/x-wav'
+        ? 'audio/wav'
+        : baseMime === 'audio/mpeg'
+        ? 'audio/mp3'
+        : baseMime === 'audio/x-m4a' || baseMime === 'audio/m4a'
+        ? 'audio/mp4'
+        : baseMime
+      : 'audio/wav';
+
+    const requestedVoice = typeof body.voice === 'string' ? body.voice.trim() : '';
+    const voice = ALLOWED_TTS_VOICES.has(requestedVoice) ? requestedVoice : 'Kore';
+    const personaStyle =
+      typeof body.personaStyle === 'string' ? body.personaStyle.trim().slice(0, 400) : '';
+    const preserveActing = body.preserveActing !== false;
+    const language =
+      typeof body.language === 'string' &&
+      /^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/.test(body.language.trim())
+        ? body.language.trim()
+        : 'en-US';
+    const temperature =
+      typeof body.temperature === 'number' && Number.isFinite(body.temperature)
+        ? Math.max(0, Math.min(1.5, body.temperature))
+        : undefined;
+    const seed =
+      typeof body.seed === 'number' && Number.isInteger(body.seed) && body.seed >= 0
+        ? Math.min(2147483647, body.seed)
+        : undefined;
+
+    let detectedTranscript = scriptOverride;
+    let actingNotes = '';
+
+    // Step 1: Listen to the recorded performance to capture exact words + vocal cues + acting style
+    if (audioBase64 && (!scriptOverride || preserveActing)) {
+      try {
+        const analysis = await audioAi.interactions.create({
+          model: 'gemini-helium',
+          input: [
+            {
+              type: 'audio',
+              data: audioBase64,
+              mime_type: mimeType,
+            },
+            {
+              type: 'text',
+              text: [
+                'Listen carefully to this voice-acting recording so another voice actor can re-perform it.',
+                'Return JSON with:',
+                '- "transcript": exact spoken words with natural punctuation. Insert inline cues ONLY where actually performed: <laugh>, <chuckle>, <gasp>, <breath>, <sigh>, <groan>, <cough>, <yawn>. Do not add speaker labels or timestamps.',
+                '- "actingNotes": 1 short sentence describing ONLY the delivery (emotion, energy, speaking pace, warmth, urgency, whisper vs projection, emphasis). Do NOT describe the speaker\'s gender, age, accent, or natural pitch so a different character voice can take over.',
+              ].join('\n'),
+            },
+          ],
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: {
+              type: 'object',
+              properties: {
+                transcript: { type: 'string' },
+                actingNotes: { type: 'string' },
+              },
+              required: ['transcript', 'actingNotes'],
+            },
+          },
+          store: false,
+        });
+
+        const parsed = parseOrRepairJsonObject(analysis.output_text ?? '').parsed;
+        if (!scriptOverride && typeof parsed?.transcript === 'string' && parsed.transcript.trim()) {
+          detectedTranscript = parsed.transcript.trim().slice(0, 2400);
+        }
+        if (preserveActing && typeof parsed?.actingNotes === 'string' && parsed.actingNotes.trim()) {
+          actingNotes = parsed.actingNotes.trim().slice(0, 320);
+        }
+      } catch {
+        // Graceful fallback to dedicated transcription model if multimodal analysis fails
+      }
+
+      if (!detectedTranscript) {
+        try {
+          const fallbackTx = await audioAi.interactions.create({
+            model: 'gemini-3.5-transcribe',
+            input: [
+              {
+                type: 'audio',
+                data: audioBase64,
+                mime_type: mimeType,
+              },
+              {
+                type: 'text',
+                text: `Transcribe the spoken dialogue accurately as clean plain text with normal punctuation. Return only the spoken words.`,
+              },
+            ],
+            store: false,
+          });
+          detectedTranscript = (fallbackTx.output_text ?? '').trim().slice(0, 2400);
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : 'Could not transcribe recording.';
+          res.status(500).json({ error: msg });
+          return;
+        }
+      }
+    }
+
+    if (!detectedTranscript) {
+      res.status(422).json({
+        error: 'Could not hear clear speech in this clip. Try trimming out silence or typing the line.',
+      });
+      return;
+    }
+
+    // Step 2: Re-perform the line with the new character persona + optional acting transfer
+    const styleParts: string[] = [];
+    if (personaStyle) {
+      styleParts.push(`Character voice persona: ${personaStyle}`);
+    }
+    if (preserveActing && actingNotes) {
+      styleParts.push(`Match this acting performance: ${actingNotes}`);
+    }
+    const combinedStyle =
+      styleParts.join('. ').slice(0, 600) ||
+      'Expressive, natural animated character performance.';
+
+    try {
+      const tts = await audioAi.interactions.create({
+        model: 'gemini-3.8-flash-tts',
+        input: [
+          {
+            type: 'text',
+            text: detectedTranscript,
+            annotations: [
+              {
+                type: 'speech_metadata',
+                style: combinedStyle,
+              },
+            ],
+          },
+        ],
+        response_format: { type: 'audio' },
+        generation_config: {
+          speech_config: [
+            {
+              language,
+              voice,
+            },
+          ],
+          ...(temperature !== undefined ? { temperature } : {}),
+          ...(seed !== undefined ? { seed } : {}),
+        },
+        store: false,
+      });
+
+      const audio = tts.output_audio;
+      if (!audio?.data) {
+        res.status(422).json({
+          error: 'Voice generation returned no audio. Try tweaking the script or persona description.',
+        });
+        return;
+      }
+
+      res.json({
+        audioBase64: audio.data,
+        mimeType: audio.mime_type || 'audio/wav',
+        transcript: detectedTranscript,
+        actingNotes,
+        appliedStyle: combinedStyle,
+        voice,
+        model: 'gemini-3.8-flash-tts',
+      });
+    } catch (err) {
+      const statusRaw =
+        err &&
+        typeof err === 'object' &&
+        'status' in err &&
+        typeof (err as { status?: unknown }).status === 'number'
+          ? (err as { status: number }).status
+          : 500;
+      const safeStatus =
+        statusRaw === 502 ||
+        statusRaw === 503 ||
+        statusRaw === 504 ||
+        statusRaw < 400 ||
+        statusRaw > 599
+          ? 500
+          : statusRaw;
+      const msg = err instanceof Error ? err.message : 'Act & Re-Voice generation failed.';
+      res.status(safeStatus).json({ error: msg });
+    }
+  });
+
+
   const driveInboxDir = path.resolve(__dirname, 'public/assets/aistudio/drive-inbox');
   const DRIVE_FILE_ID_RE = /^[a-zA-Z0-9_-]{8,128}$/;
   const MAX_DRIVE_IMPORT_BYTES = 15 * 1024 * 1024;

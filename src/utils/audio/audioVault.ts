@@ -11,6 +11,12 @@ const STORE_META = 'audioMeta';
 const STORE_BLOBS = 'audioBlobs';
 const SEEDED_STORAGE_KEY = 'maker.audioLibrarySeeded.v1';
 export const AUDIO_VAULT_CHANGED_EVENT = 'maker-audio-vault-changed';
+export const AUDIO_CLIP_FOCUS_EVENT = 'maker-audio-clip-focus';
+
+export interface AudioClipFocusDetail {
+  clip: AudioClipMeta;
+  autoplay: boolean;
+}
 
 export interface StoredAudioBlob {
   buffer: ArrayBuffer;
@@ -20,6 +26,16 @@ export interface StoredAudioBlob {
 function emitAudioVaultChanged() {
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent(AUDIO_VAULT_CHANGED_EVENT));
+  }
+}
+
+export function emitAudioClipFocus(clip: AudioClipMeta, autoplay = true) {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new CustomEvent<AudioClipFocusDetail>(AUDIO_CLIP_FOCUS_EVENT, {
+        detail: { clip, autoplay },
+      })
+    );
   }
 }
 

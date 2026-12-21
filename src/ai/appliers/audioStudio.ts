@@ -13,7 +13,11 @@ import {
   renderSynthPatchToBuffer,
   sanitizeSynthPatchSpec,
 } from '../../utils/audio/audioSynthPatch';
-import { listAudioMetas, saveAudioRecord } from '../../utils/audio/audioVault';
+import {
+  matchOrganicFoleyPreset,
+  renderOrganicFoleyPreset,
+} from '../../utils/audio/organicFoleyEngine';
+import { emitAudioClipFocus, listAudioMetas, saveAudioRecord } from '../../utils/audio/audioVault';
 import { levelWorldToBoard, uid } from '../../utils/terrain';
 import type { AiApplyOptions } from '../studioBridge';
 import { num, oneOf, str } from './shared';
@@ -169,16 +173,32 @@ export async function applyAudioScoreToStore(
     for (const rawPatch of rawData.synthPatches.slice(0, 4)) {
       if (!rawPatch || typeof rawPatch !== 'object') continue;
       const pObj = rawPatch as Record<string, unknown>;
-      const spec = sanitizeSynthPatchSpec(
-        pObj,
-        str(pObj.name, 'AI Scored Patch'),
-        Boolean(pObj.retro)
-      );
+      const hint = [options?.prompt, str(pObj.name, ''), str(pObj.description, '')]
+        .filter(Boolean)
+        .join(' ');
+      const organicPreset = matchOrganicFoleyPreset(hint, Boolean(pObj.retro));
       try {
-        const rendered = await renderSynthPatchToBuffer(spec);
+        const rendered = organicPreset
+          ? await renderOrganicFoleyPreset({
+              presetId: organicPreset,
+              customName: str(pObj.name, ''),
+            })
+          : await renderSynthPatchToBuffer(
+              sanitizeSynthPatchSpec(
+                pObj,
+                str(pObj.name, 'AI Scored Patch'),
+                Boolean(pObj.retro),
+                hint
+              )
+            );
         await saveAudioRecord(rendered.meta, rendered.wavBuffer);
         AudioEngine.clearAudioClipCache(rendered.meta.id);
-        const alias = typeof pObj.alias === 'string' ? pObj.alias : typeof pObj.id === 'string' ? pObj.id : undefined;
+        const alias =
+          typeof pObj.alias === 'string'
+            ? pObj.alias
+            : typeof pObj.id === 'string'
+            ? pObj.id
+            : undefined;
         registerClip(rendered.meta, alias);
         createdPatches.push(rendered.meta);
       } catch {
@@ -435,6 +455,12 @@ export async function applyAudioScoreToStore(
   if (nextZones.length > 0) parts.push(`${nextZones.length} map zone${nextZones.length === 1 ? '' : 's'}`);
   if (sfxSlotsWired > 0) parts.push(`${sfxSlotsWired} SFX slot${sfxSlotsWired === 1 ? '' : 's'}`);
   if (rulesAdded > 0) parts.push(`${rulesAdded} entity trigger${rulesAdded === 1 ? '' : 's'}`);
+
+  if (createdPatches.length > 0) {
+    emitAudioClipFocus(createdPatches[0], true);
+  } else if (resolvedMusicClip) {
+    emitAudioClipFocus(resolvedMusicClip, false);
+  }
 
   return `Scored "${lvl.name}" (${parts.join(', ')}).`;
 }

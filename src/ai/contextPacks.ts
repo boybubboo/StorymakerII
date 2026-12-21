@@ -1748,16 +1748,16 @@ TARGET SCHEMA (Level Score, Zones, Gameplay SFX Slots & Trigger Rules):
       "isOnce": boolean
     }
   ],
-  "synthPatches": [ (optional 0..2 bespoke Web Audio layered SFX patches)
+  "synthPatches": [ (optional 0..2 bespoke Web Audio layered foley/ambience patches; for natural sounds like water splashes, rain, wind, leaves, cloth, or footsteps, use layered filtered pink/white/brown "noise" plus tiny rising "sine" droplet blips — NEVER square/sawtooth/metallic FM unless requested)
     {
       "name": string,
-      "kind": "sfx",
-      "category": "jump" | "hit" | "pickup" | "magic" | "impact" | "ui" | "environment" | "custom",
+      "kind": "sfx" | "ambience" | "music",
+      "category": "foley" | "footsteps" | "nature" | "whimsy" | "impact" | "forest" | "water" | "hearth" | "weather" | "night" | "room" | "warm" | "playful" | "calm" | "wonder" | "tense" | "ending" | "custom",
       "loop": boolean,
-      "durationSec": number (0.15..3.5),
+      "durationSec": number (0.25..4.0),
       "retro": boolean,
-      "bitCrush": number (4..16),
-      "drive": number (0..0.8),
+      "bitCrush": number (4..16; use 16 for clean organic audio),
+      "drive": number (0..0.8; use 0 for organic audio),
       "echoDelaySec": number (0..0.4),
       "echoFeedback": number (0..0.5),
       "layers": [

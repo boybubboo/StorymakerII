@@ -19,6 +19,10 @@ import {
   sanitizeSynthPatchSpec,
   type SynthPatchSpec,
 } from '../utils/audio/audioSynthPatch';
+import {
+  matchOrganicFoleyPreset,
+  renderOrganicFoleyPreset,
+} from '../utils/audio/organicFoleyEngine';
 import { saveAudioRecord } from '../utils/audio/audioVault';
 import { loadAiPreferences, runContextualAiGeneration } from './aiPreferences';
 import {
@@ -76,24 +80,62 @@ export async function generateSynthPatchWithAi(params: {
     throw new Error('Describe the sound effect or stinger you want to synthesize.');
   }
 
+  // Use physically modeled stereo foley directly for natural sounds (water splash, rain, footsteps,
+  // leaves, wind, wooden door creak, hearth crackle, cloth whoosh, fairy chime, distant thunder).
+  // Instant, zero-latency, zero metallic FM ringing, with genuinely unique random grain/bubble seeds per variant.
+  const matchedPreset = matchOrganicFoleyPreset(cleanPrompt, retroMode);
+  if (matchedPreset) {
+    const count = variations === 3 ? 3 : 1;
+    const savedClips: AudioClipMeta[] = [];
+    for (let i = 0; i < count; i++) {
+      const rendered = await renderOrganicFoleyPreset({
+        presetId: matchedPreset,
+        variantIndex: i,
+        totalVariants: count,
+      });
+      await saveAudioRecord(rendered.meta, rendered.wavBuffer);
+      AudioEngine.clearAudioClipCache(rendered.meta.id);
+      savedClips.push(rendered.meta);
+    }
+    const baseName = savedClips[0]?.name.replace(/ v1$/, '') ?? 'Organic Foley';
+    return {
+      clips: savedClips,
+      spec: {
+        name: baseName,
+        kind: savedClips[0]?.kind ?? 'sfx',
+        category: savedClips[0]?.category ?? 'foley',
+        loop: Boolean(savedClips[0]?.loop),
+        durationSec: savedClips[0]?.durationSec ?? 1.0,
+        description: `Physically modeled organic stereo foley (${matchedPreset.replace('_', ' ')}).`,
+        layers: [],
+      },
+      modelUsed: 'organic-foley-dsp',
+    };
+  }
+
   const prefs = loadAiPreferences();
-  const systemPrompt = `You are an expert game sound designer & Web Audio DSP patch architect.
-Convert the user's description into a rich multi-layered Web Audio synthesizer patch JSON object using oscillators, FM synthesis, and colored noise bursts with filters and envelopes.
+  const systemPrompt = `You are a film & animation Foley sound designer using Web Audio synthesis (filtered noise bursts, gentle acoustic sine bubbles/droplets, and harmonic tones).
+Your job is to craft realistic, organic, storytelling sound effects — NOT harsh retro arcade/game beeps or metallic thuds.
 STRICT RULES:
 - Return ONLY valid JSON matching the schema below. No markdown fences or commentary.
-- Layer 2 to 5 complementary components (e.g. punchy low body sine/triangle + transient filtered noise + metallic FM chime or retro square sweep) rather than a single flat beep.
-- ${retroMode ? 'RETRO CHIPTUNE MODE IS ON: Favor crisp square/triangle waveforms, arpeggio steps using staggered startSec layers, and set "bitCrush": 6.' : 'Set "bitCrush": 16 unless the prompt specifically asks for 8-bit/retro crunch.'}
-- Keep durationSec realistic for game audio (0.15s..2.5s for SFX, 2.0s..6.5s for stingers/loops).
-- All frequencies must stay in 30..12000 Hz. Keep layer gain between 0.15 and 0.85 so mixing stays clean.
+- For NATURAL/ORGANIC sounds (water, splash, rain, creek, wind, leaves, footsteps, cloth, wing flutter, fire crackle, paper, dirt, snow, breath, whoosh):
+  - Build primarily from 4 to 10 layered "noise" elements using "pink", "white", or "brown" noise sculpted with "bandpass", "highpass", or "lowpass" filter sweeps!
+  - NEVER use square/sawtooth waves or harsh low metallic FM synthesis for water, wind, leaves, cloth, or footsteps!
+  - For WATER / SPLASH sounds specifically: combine (1) a short crisp highpass/bandpass white-noise impact transient (0.04..0.14s, 900->3500 Hz), (2) a wide lush pink-noise spray burst (0.35..0.95s, bandpass 2200->550 Hz, Q 0.8..1.8), (3) a softer low brown-noise plunge body (0.18..0.4s, lowpass 420->140 Hz, gain 0.35), and (4) 3 to 5 tiny staggered "sine" droplet blips (startSec spread across 0.1..0.7s, durationSec 0.04..0.09s, sweeping UP from 380..900 Hz to 1000..2200 Hz, gain 0.12..0.24) so it sounds like real splashing water and bubbles — NEVER a metallic thud!
+- For CHIMES, BELLS, WOOD, OR MAGIC: use clean "sine"/"triangle" harmonics with soft attacks and airy shimmer noise.
+- Only use "fm" or harsh "square"/"sawtooth" when the user explicitly asks for metal, anvil, bell clang, robot, laser, or retro/8-bit.
+- ${retroMode ? 'RETRO MODE IS ON: Favor crisp square/triangle waveforms, arpeggio steps, and set "bitCrush": 6.' : 'Set "bitCrush": 16 and "drive": 0 unless grit/distortion is specifically requested.'}
+- Keep durationSec natural for animation (0.35s..2.2s for one-shot foley, 2.5s..7.0s for ambience beds).
+- All frequencies must stay in 30..14000 Hz. Keep layer gain between 0.08 and 0.85.
 
 TARGET SCHEMA:
 {
   "name": string (short clean title, max 40 chars),
-  "kind": "sfx" | "music",
-  "category": "jump" | "hit" | "pickup" | "magic" | "impact" | "ui" | "environment" | "adventure" | "battle" | "victory" | "calm" | "mystery" | "tense" | "custom",
+  "kind": "sfx" | "ambience" | "music",
+  "category": "foley" | "footsteps" | "nature" | "whimsy" | "impact" | "forest" | "water" | "hearth" | "weather" | "night" | "room" | "warm" | "playful" | "calm" | "wonder" | "tense" | "ending" | "custom",
   "loop": boolean,
   "durationSec": number (0.15..8.0),
-  "bpm": number (optional, only if rhythmic loop),
+  "bpm": number (optional, only if rhythmic music),
   "description": string,
   "echoDelaySec": number (0..0.45),
   "echoFeedback": number (0..0.55),
@@ -102,33 +144,33 @@ TARGET SCHEMA:
   "normalize": true,
   "layers": [
     {
-      "type": "oscillator" | "fm" | "noise",
+      "type": "noise" | "oscillator" | "fm",
       "waveform": "sine" | "triangle" | "sawtooth" | "square",
       "noiseColor": "white" | "pink" | "brown",
       "startSec": number (0..durationSec),
       "durationSec": number (0.04..durationSec),
-      "freqStart": number (30..10000),
-      "freqEnd": number (30..10000),
+      "freqStart": number (30..12000),
+      "freqEnd": number (30..12000),
       "freqCurve": "exponential" | "linear",
       "fmModFreq": number (20..2400),
       "fmModDepth": number (0..1800),
       "fmWaveform": "sine" | "triangle" | "square" | "sawtooth",
       "filterType": "none" | "lowpass" | "highpass" | "bandpass",
-      "filterFreqStart": number (80..14000),
-      "filterFreqEnd": number (80..14000),
-      "filterQ": number (0.5..12),
+      "filterFreqStart": number (60..14000),
+      "filterFreqEnd": number (60..14000),
+      "filterQ": number (0.4..12),
       "attackSec": number (0.002..0.8),
       "decaySec": number (0.01..2.0),
-      "sustainLevel": number (0.02..1.0),
+      "sustainLevel": number (0.01..1.0),
       "releaseSec": number (0.02..2.5),
-      "gain": number (0.12..0.85),
-      "pan": number (-0.7..0.7)
+      "gain": number (0.08..0.85),
+      "pan": number (-0.75..0.75)
     }
   ]
 }`;
 
-  const userPrompt = `Design a layered Web Audio synth patch for: "${cleanPrompt}".${
-    retroMode ? ' Style: crisp retro 8-bit chiptune.' : ''
+  const userPrompt = `Design an organic, realistic animated film foley sound for: "${cleanPrompt}".${
+    retroMode ? ' Style: retro 8-bit chiptune.' : ' Avoid metallic FM tones or game-like beeps unless explicitly requested.'
   }`;
 
   const res = await runContextualAiGeneration({
@@ -137,7 +179,7 @@ TARGET SCHEMA:
     userPrompt,
   });
 
-  const baseSpec = sanitizeSynthPatchSpec(res.data, 'AI Synth SFX', retroMode);
+  const baseSpec = sanitizeSynthPatchSpec(res.data, cleanPrompt.slice(0, 32), retroMode, cleanPrompt);
   const count = variations === 3 ? 3 : 1;
   const savedClips: AudioClipMeta[] = [];
 

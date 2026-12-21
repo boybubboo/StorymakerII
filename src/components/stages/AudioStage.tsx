@@ -61,12 +61,29 @@ import {
 } from '../../utils/audio/audioDsp';
 import { SYNTH_SFX_STARTER_PROMPTS } from '../../utils/audio/audioSynthPatch';
 import {
+  AUDIO_CLIP_FOCUS_EVENT,
   analyzeUploadedAudio,
   deleteAudioRecord,
   formatAudioDuration,
+  getAudioBlobRecord,
   saveAudioMetaOnly,
   saveAudioRecord,
+  type AudioClipFocusDetail,
 } from '../../utils/audio/audioVault';
+import {
+  loadSavedVoiceCards,
+  removeVoiceCard,
+  runActAndRevoice,
+  STARTER_VOICE_ARCHETYPES,
+  upsertVoiceCard,
+  type VoiceCard,
+} from '../../utils/audio/voiceCards';
+import {
+  TTS_LANGUAGE_OPTIONS,
+  TTS_VOCAL_BURST_CHIPS,
+  TTS_VOICE_OPTIONS,
+  type TtsVoiceName,
+} from '../../three/animation/voiceDirector';
 import { uid } from '../../utils/terrain';
 import { useAudioLibrary } from '../../utils/audio/useAudioLibrary';
 import { FieldLabel } from '../ui/MakerUI';
@@ -257,7 +274,9 @@ export const AudioStage: React.FC<{ store: MakerStore }> = ({ store }) => {
   const [speakerFilter, setSpeakerFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
+  const [pendingFocusClip, setPendingFocusClip] = useState<AudioClipMeta | null>(null);
   const [playingCardClipId, setPlayingCardClipId] = useState<string | null>(null);
+  const pendingAutoplayClipIdRef = useRef<string | null>(null);
 
   // Loaded AudioBuffer for waveform & beat analysis
   const [decodedBuffer, setDecodedBuffer] = useState<AudioBuffer | null>(null);
@@ -312,6 +331,25 @@ export const AudioStage: React.FC<{ store: MakerStore }> = ({ store }) => {
   const [cleanupBusy, setCleanupBusy] = useState(false);
   const [cleanupSummary, setCleanupSummary] = useState<string | null>(null);
   const [aiError, setAiError] = useState<string | null>(null);
+
+  // Act & Re-Voice + Saved Character Voice Cards (Voice tab only)
+  const [voiceCards, setVoiceCards] = useState<VoiceCard[]>(() => loadSavedVoiceCards());
+  const [revoiceBaseVoice, setRevoiceBaseVoice] = useState<TtsVoiceName>('Charon');
+  const [revoicePersona, setRevoicePersona] = useState<string>(
+    STARTER_VOICE_ARCHETYPES[0].personaStyle
+  );
+  const [revoiceLanguage, setRevoiceLanguage] = useState<string>('en-US');
+  const [revoicePreserveActing, setRevoicePreserveActing] = useState<boolean>(true);
+  const [revoiceBusy, setRevoiceBusy] = useState<boolean>(false);
+  const [revoiceScript, setRevoiceScript] = useState<string>('');
+  const [revoiceActingNotes, setRevoiceActingNotes] = useState<string>('');
+  const [revoiceSourceClipId, setRevoiceSourceClipId] = useState<string | null>(null);
+  const [revoiceResultClipId, setRevoiceResultClipId] = useState<string | null>(null);
+  const [revoiceLabel, setRevoiceLabel] = useState<string>('');
+  const [savingVoiceCard, setSavingVoiceCard] = useState<boolean>(false);
+  const [voiceCardDraftName, setVoiceCardDraftName] = useState<string>('');
+  const [activeVoiceCardId, setActiveVoiceCardId] = useState<string | null>(null);
+  const revoiceScriptRef = useRef<HTMLTextAreaElement | null>(null);
 
   useRegisterStudioAiBridge({
     id: 'audio-studio-stage',
@@ -387,9 +425,20 @@ export const AudioStage: React.FC<{ store: MakerStore }> = ({ store }) => {
     if (selectedClipId) {
       const exact = clips.find((c) => c.id === selectedClipId);
       if (exact && exact.kind === kindFilter) return exact;
+      if (pendingFocusClip && pendingFocusClip.id === selectedClipId) {
+        return pendingFocusClip;
+      }
     }
     return filteredClips[0] ?? null;
-  }, [clips, filteredClips, kindFilter, selectedClipId]);
+  }, [clips, filteredClips, kindFilter, pendingFocusClip, selectedClipId]);
+
+  // Clear pendingFocusClip once IndexedDB reload includes it
+  useEffect(() => {
+    if (!pendingFocusClip) return;
+    if (clips.some((c) => c.id === pendingFocusClip.id)) {
+      setPendingFocusClip(null);
+    }
+  }, [clips, pendingFocusClip]);
 
   // Stop preview on unmount
   useEffect(() => {
@@ -402,6 +451,37 @@ export const AudioStage: React.FC<{ store: MakerStore }> = ({ store }) => {
   const showNotice = useCallback((msg: string) => {
     setStatusMessage(msg);
   }, []);
+
+  const focusClipInEditor = useCallback(
+    (clip: AudioClipMeta, autoplay = true) => {
+      setKindFilter(clip.kind);
+      setCategoryFilter('all');
+      setSpeakerFilter('all');
+      setSearchQuery('');
+      setPendingFocusClip(clip);
+      setSelectedClipId(clip.id);
+      if (autoplay) {
+        pendingAutoplayClipIdRef.current = clip.id;
+      }
+      showNotice(
+        autoplay
+          ? `Loaded "${clip.name}" — ready to test`
+          : `Opened "${clip.name}"`
+      );
+    },
+    [showNotice]
+  );
+
+  // Listen for sounds created/selected by the AI panel so they immediately appear in the right-hand editor
+  useEffect(() => {
+    const onFocusClip = (ev: Event) => {
+      const detail = (ev as CustomEvent<AudioClipFocusDetail>).detail;
+      if (!detail?.clip?.id) return;
+      focusClipInEditor(detail.clip, detail.autoplay);
+    };
+    window.addEventListener(AUDIO_CLIP_FOCUS_EVENT, onFocusClip);
+    return () => window.removeEventListener(AUDIO_CLIP_FOCUS_EVENT, onFocusClip);
+  }, [focusClipInEditor]);
 
   useEffect(() => {
     if (!statusMessage) return;
@@ -452,6 +532,11 @@ export const AudioStage: React.FC<{ store: MakerStore }> = ({ store }) => {
       setDecodedBuffer(buffer);
       setBufferLoading(false);
       if (buffer) {
+        const safeStart = Math.min(selectedClip.trimStartSec ?? 0, Math.max(0, buffer.duration - 0.05));
+        const safeEnd =
+          (selectedClip.trimEndSec ?? 0) > 0.05 && (selectedClip.trimEndSec ?? 0) <= buffer.duration
+            ? (selectedClip.trimEndSec as number)
+            : buffer.duration;
         setDraft((prev) => ({
           ...prev,
           trimStartSec: Math.min(prev.trimStartSec, Math.max(0, buffer.duration - 0.05)),
@@ -460,6 +545,29 @@ export const AudioStage: React.FC<{ store: MakerStore }> = ({ store }) => {
               ? prev.trimEndSec
               : buffer.duration,
         }));
+        if (pendingAutoplayClipIdRef.current === selectedClip.id) {
+          pendingAutoplayClipIdRef.current = null;
+          AudioEngine.unlock();
+          setIsAuditioning(true);
+          void AudioEngine.playClip(selectedClip.id, {
+            channelKey: 'audio_studio_editor',
+            loop: Boolean(selectedClip.loop),
+            trimStartSec: safeStart,
+            trimEndSec: safeEnd,
+            fadeInSec: selectedClip.fadeInSec ?? 0,
+            fadeOutSec: selectedClip.fadeOutSec ?? 0,
+            fadeCurve: selectedClip.fadeCurve ?? 'smooth',
+            volume: selectedClip.volume ?? 1,
+            onProgress: (sec) => {
+              if (!cancelled) setPlayheadSec(sec);
+            },
+            onEnded: () => {
+              if (!cancelled) setIsAuditioning(false);
+            },
+          }).then((ok) => {
+            if (!ok && !cancelled) setIsAuditioning(false);
+          });
+        }
       }
     });
 
@@ -1268,15 +1376,12 @@ export const AudioStage: React.FC<{ store: MakerStore }> = ({ store }) => {
         variations: synthVariations,
       });
       if (res.clips.length > 0) {
-        setKindFilter(res.clips[0].kind);
-        setSelectedClipId(res.clips[0].id);
+        focusClipInEditor(res.clips[0], true);
         showNotice(
           res.clips.length > 1
-            ? `Synthesized ${res.clips.length} variants for "${res.spec.name}"`
-            : `Synthesized "${res.spec.name}" (${formatAudioDuration(res.clips[0].durationSec)})`
+            ? `Created ${res.clips.length} variants for "${res.spec.name}" — ready to test`
+            : `Created "${res.spec.name}" (${formatAudioDuration(res.clips[0].durationSec)})`
         );
-        AudioEngine.unlock();
-        void AudioEngine.playClip(res.clips[0].id, { channelKey: 'audio_studio_editor' });
       }
     } catch (err) {
       setAiError(err instanceof Error ? err.message : 'Synth SFX generation failed.');
@@ -1333,6 +1438,177 @@ export const AudioStage: React.FC<{ store: MakerStore }> = ({ store }) => {
     }
   };
 
+  // Auto-load matching saved Voice Card when the selected speaker name matches
+  useEffect(() => {
+    const sp = draft.speaker.trim().toLowerCase();
+    if (!sp || draft.kind !== 'voice') return;
+    const match = voiceCards.find((c) => c.name.trim().toLowerCase() === sp);
+    if (match && match.id !== activeVoiceCardId) {
+      setActiveVoiceCardId(match.id);
+      setRevoiceBaseVoice(match.baseVoice);
+      setRevoicePersona(match.personaStyle);
+      setRevoiceLanguage(match.language || 'en-US');
+      setRevoicePreserveActing(match.preserveActing !== false);
+      setRevoiceLabel(match.name);
+    }
+  }, [draft.speaker, draft.kind, voiceCards, activeVoiceCardId]);
+
+  const applyVoiceCard = (card: VoiceCard) => {
+    setActiveVoiceCardId(card.id);
+    setRevoiceBaseVoice(card.baseVoice);
+    setRevoicePersona(card.personaStyle);
+    setRevoiceLanguage(card.language || 'en-US');
+    setRevoicePreserveActing(card.preserveActing !== false);
+    setRevoiceLabel(card.name);
+    showNotice(`Loaded voice "${card.name}"`);
+  };
+
+  const handleSaveVoiceCard = () => {
+    const name = (voiceCardDraftName.trim() || draft.speaker.trim() || revoiceLabel.trim());
+    if (!name) {
+      setSavingVoiceCard(true);
+      return;
+    }
+    const nextCard: VoiceCard = {
+      id: `vcard_${uid()}`,
+      name,
+      baseVoice: revoiceBaseVoice,
+      personaStyle: revoicePersona.trim() || 'Expressive animated character voice.',
+      language: revoiceLanguage,
+      preserveActing: revoicePreserveActing,
+    };
+    const nextList = upsertVoiceCard(voiceCards, nextCard);
+    setVoiceCards(nextList);
+    setActiveVoiceCardId(nextCard.id);
+    setRevoiceLabel(name);
+    setVoiceCardDraftName('');
+    setSavingVoiceCard(false);
+    showNotice(`Saved Voice Card for "${name}"`);
+  };
+
+  const handleDeleteVoiceCard = (cardId: string) => {
+    const nextList = removeVoiceCard(voiceCards, cardId);
+    setVoiceCards(nextList);
+    if (activeVoiceCardId === cardId) setActiveVoiceCardId(null);
+    showNotice('Removed Voice Card');
+  };
+
+  const handleInsertBurstCue = (tag: string) => {
+    const el = revoiceScriptRef.current;
+    if (!el) {
+      setRevoiceScript((prev) => `${prev}${prev ? ' ' : ''}${tag}`);
+      return;
+    }
+    const start = el.selectionStart ?? revoiceScript.length;
+    const end = el.selectionEnd ?? revoiceScript.length;
+    const next = `${revoiceScript.slice(0, start)} ${tag} ${revoiceScript.slice(end)}`
+      .replace(/\s+/g, ' ')
+      .trimStart();
+    setRevoiceScript(next);
+    window.requestAnimationFrame(() => {
+      el.focus();
+      const pos = Math.min(next.length, start + tag.length + 2);
+      el.setSelectionRange(pos, pos);
+    });
+  };
+
+  const handleActAndRevoice = async (useEditedScript = false) => {
+    if (!selectedClip || revoiceBusy) return;
+    setRevoiceBusy(true);
+    setAiError(null);
+
+    try {
+      const sourceId =
+        useEditedScript && revoiceSourceClipId ? revoiceSourceClipId : selectedClip.id;
+      let audioBuffer: ArrayBuffer | undefined;
+      let mimeType = 'audio/wav';
+
+      if (!useEditedScript || revoicePreserveActing) {
+        if (sourceId === selectedClip.id && decodedBuffer) {
+          const rendered = renderEditedAudioToWav(decodedBuffer, {
+            trimStartSec: draft.trimStartSec,
+            trimEndSec: draft.trimEndSec,
+            fadeInSec: draft.fadeInSec,
+            fadeOutSec: draft.fadeOutSec,
+            fadeCurve: draft.fadeCurve,
+            loopCrossfadeSec: 0,
+            volume: draft.volume,
+            normalize: draft.normalize,
+          });
+          audioBuffer = rendered.wavBuffer;
+          mimeType = 'audio/wav';
+        } else {
+          const stored = await getAudioBlobRecord(sourceId);
+          if (stored) {
+            audioBuffer = stored.buffer;
+            mimeType = stored.mimeType || 'audio/wav';
+          }
+        }
+      }
+
+      const result = await runActAndRevoice({
+        audioBuffer,
+        mimeType,
+        voice: revoiceBaseVoice,
+        personaStyle: revoicePersona.trim(),
+        language: revoiceLanguage,
+        preserveActing: revoicePreserveActing,
+        scriptOverride: useEditedScript ? revoiceScript.trim() : undefined,
+      });
+
+      const analysis = await analyzeUploadedAudio(result.wavBuffer, result.mimeType);
+      const newId = `audio_${uid()}`;
+      const baseName = (
+        clips.find((c) => c.id === sourceId)?.name ||
+        draft.name ||
+        selectedClip.name
+      ).replace(/\s*\([^)]*\)\s*$/, '');
+      const tagLabel = revoiceLabel.trim() || revoiceBaseVoice;
+      const newName = `${baseName} (${tagLabel})`;
+
+      const newMeta: AudioClipMeta = {
+        id: newId,
+        name: newName,
+        kind: 'voice',
+        category: draft.category,
+        speaker: draft.speaker.trim() || (revoiceLabel.trim() || undefined),
+        source: 'edited',
+        mimeType: result.mimeType,
+        byteSize: result.wavBuffer.byteLength,
+        durationSec: Math.max(0.1, analysis.durationSec),
+        loop: false,
+        trimStartSec: 0,
+        trimEndSec: Math.max(0.1, analysis.durationSec),
+        fadeInSec: 0,
+        fadeOutSec: 0,
+        fadeCurve: 'smooth',
+        loopCrossfadeSec: 0,
+        volume: 1,
+        waveformPeaks: analysis.peaks,
+        parentClipId: sourceId,
+        createdAt: new Date().toISOString(),
+      };
+
+      await saveAudioRecord(newMeta, result.wavBuffer);
+      AudioEngine.clearAudioClipCache(newId);
+
+      setRevoiceScript(result.transcript);
+      setRevoiceActingNotes(result.actingNotes);
+      setRevoiceSourceClipId(sourceId);
+      setRevoiceResultClipId(newId);
+      setKindFilter('voice');
+      setSelectedClipId(newId);
+
+      showNotice(`Created "${newName}" (${formatAudioDuration(newMeta.durationSec)})`);
+      AudioEngine.unlock();
+      void AudioEngine.playClip(newId, { channelKey: 'audio_studio_editor' });
+    } catch (err) {
+      setAiError(err instanceof Error ? err.message : 'Act & Re-Voice failed.');
+    } finally {
+      setRevoiceBusy(false);
+    }
+  };
+
   const activeBucketMeta =
     AUDIO_BUCKETS.find((b) => b.id === kindFilter) ?? AUDIO_BUCKETS[1];
   const draftColor = colorForKind(draft.kind);
@@ -1340,6 +1616,14 @@ export const AudioStage: React.FC<{ store: MakerStore }> = ({ store }) => {
   const showLoopControls =
     draft.kind === 'ambience' || draft.kind === 'music' || draft.loop;
   const showBeatTools = draft.kind === 'music';
+  const showRevoiceStudio = draft.kind === 'voice';
+  const compareOriginalId =
+    revoiceResultClipId === selectedClip?.id && revoiceSourceClipId
+      ? revoiceSourceClipId
+      : selectedClip?.parentClipId &&
+          clips.some((c) => c.id === selectedClip.parentClipId)
+        ? selectedClip.parentClipId
+        : null;
 
   const bucketIcon = (kind: AudioAssetKind, size = 14) => {
     if (kind === 'voice') return <Mic size={size} className="shrink-0" />;
@@ -1431,7 +1715,7 @@ export const AudioStage: React.FC<{ store: MakerStore }> = ({ store }) => {
             }`}
           >
             <Sparkles size={13} />
-            <span>Synth SFX</span>
+            <span>Foley Maker</span>
           </button>
 
           <label
@@ -1747,11 +2031,16 @@ export const AudioStage: React.FC<{ store: MakerStore }> = ({ store }) => {
           {showSynthDrawer && (
             <section className={`rounded-2xl p-4 space-y-3 ${EMBOSSED_PANEL_CLASS}`}>
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <Wand2 size={15} className="text-[#F3C454]" />
-                  <h3 className="text-sm font-black text-slate-900 dark:text-white">
-                    Synthesize Custom Sound Effect
-                  </h3>
+                <div className="space-y-0.5">
+                  <div className="flex items-center gap-2">
+                    <Wand2 size={15} className="text-[#F3C454]" />
+                    <h3 className="text-sm font-black text-slate-900 dark:text-white">
+                      Quick Procedural Foley
+                    </h3>
+                  </div>
+                  <p className="text-[11px] font-medium text-[#41644D] dark:text-[#9CB8A5]">
+                    Layers filtered noise and soft tones locally for fast scratch foley (not neural recorded audio).
+                  </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#D1E2CE] dark:bg-[#0F1C14] border-2 border-[#365B43] text-[11px] font-bold cursor-pointer">
@@ -1779,7 +2068,7 @@ export const AudioStage: React.FC<{ store: MakerStore }> = ({ store }) => {
                   <button
                     type="button"
                     onClick={() => setShowSynthDrawer(false)}
-                    aria-label="Close Synth drawer"
+                    aria-label="Close Foley Maker"
                     className="p-1 rounded-lg text-[#41644D] dark:text-[#9CB8A5] hover:text-slate-900 dark:hover:text-white"
                   >
                     <X size={14} />
@@ -1795,7 +2084,7 @@ export const AudioStage: React.FC<{ store: MakerStore }> = ({ store }) => {
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') void handleGenerateSynthSfx();
                   }}
-                  placeholder="Describe a sound (e.g. soft wooden door creak, leaf rustle, gentle chime)..."
+                  placeholder="Describe a sound (e.g. creek water splash, soft footsteps, rustling leaves)..."
                   className="flex-1 min-w-0 px-3 py-2 rounded-xl bg-[#D1E2CE] dark:bg-[#0F1C14] border-2 border-[#365B43] text-xs font-bold text-slate-900 dark:text-white focus:outline-none focus:border-[#F3C454]"
                 />
                 <button
@@ -1876,7 +2165,7 @@ export const AudioStage: React.FC<{ store: MakerStore }> = ({ store }) => {
                     className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-extrabold ${EMBOSSED_TAB_BASE} ${EMBOSSED_TAB_YELLOW}`}
                   >
                     <Sparkles size={14} />
-                    <span>Synth SFX</span>
+                    <span>Foley Maker</span>
                   </button>
                 )}
               </div>
@@ -2332,6 +2621,275 @@ export const AudioStage: React.FC<{ store: MakerStore }> = ({ store }) => {
                   </div>
                 </div>
               </section>
+
+              {/* Voice-Only Act & Re-Voice Character Transformer */}
+              {showRevoiceStudio && (
+                <section className={`rounded-2xl p-4 space-y-3.5 ${EMBOSSED_PANEL_CLASS}`}>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Sparkles size={15} className="text-[#2BB673] shrink-0" />
+                      <div className="min-w-0">
+                        <h3 className="text-xs font-black uppercase tracking-wider text-[#17281E] dark:text-[#F4F8F4]">
+                          Act &amp; Re-Voice
+                        </h3>
+                        <p className="text-[11px] font-medium text-[#41644D] dark:text-[#9CB8A5]">
+                          Re-perform this line in a brand-new character voice while keeping your acting and cues.
+                        </p>
+                      </div>
+                    </div>
+
+                    {savingVoiceCard ? (
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="text"
+                          value={voiceCardDraftName}
+                          onChange={(e) => setVoiceCardDraftName(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') handleSaveVoiceCard();
+                          }}
+                          placeholder="Character name..."
+                          className="w-36 px-2.5 py-1 rounded-lg bg-[#D1E2CE] dark:bg-[#0F1C14] border-2 border-[#365B43] text-[11px] font-bold text-[#17281E] dark:text-[#F4F8F4]"
+                        />
+                        <button
+                          type="button"
+                          onClick={handleSaveVoiceCard}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold ${EMBOSSED_TAB_BASE} ${EMBOSSED_TAB_GREEN}`}
+                        >
+                          Save
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSavingVoiceCard(false)}
+                          className="p-1 text-[#41644D] dark:text-[#9CB8A5] hover:text-slate-900 dark:hover:text-white"
+                          aria-label="Cancel save voice card"
+                        >
+                          <X size={13} />
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setVoiceCardDraftName(draft.speaker.trim() || revoiceLabel.trim());
+                          setSavingVoiceCard(true);
+                        }}
+                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-[11px] font-bold ${EMBOSSED_TAB_BASE} ${EMBOSSED_TAB_DARKER}`}
+                        title="Save this persona as a reusable character Voice Card"
+                      >
+                        <Save size={12} />
+                        <span>Save Voice Card</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Saved Character Voice Cards */}
+                  {voiceCards.length > 0 && (
+                    <div className="space-y-1">
+                      <FieldLabel text="Saved Character Voices" />
+                      <div className="flex flex-wrap gap-1.5">
+                        {voiceCards.map((card) => {
+                          const active = activeVoiceCardId === card.id;
+                          return (
+                            <div
+                              key={card.id}
+                              className={`inline-flex items-center gap-1 pl-2.5 pr-1 py-1 rounded-xl text-[11px] font-extrabold border-2 transition ${
+                                active
+                                  ? 'bg-[#2BB673]/25 border-[#2BB673] text-[#14532D] dark:text-[#86EFAC]'
+                                  : 'bg-[#D1E2CE] dark:bg-[#0F1C14] border-[#365B43]/70 text-[#17281E] dark:text-[#F4F8F4]'
+                              }`}
+                            >
+                              <button
+                                type="button"
+                                onClick={() => applyVoiceCard(card)}
+                                className="cursor-pointer whitespace-nowrap"
+                                title={card.personaStyle}
+                              >
+                                {card.name}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteVoiceCard(card.id)}
+                                aria-label={`Remove ${card.name} voice card`}
+                                className="p-0.5 rounded opacity-60 hover:opacity-100"
+                              >
+                                <X size={11} />
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Quick Archetype Picks */}
+                  <div className="space-y-1">
+                    <FieldLabel text="Character Archetypes" />
+                    <div className="flex flex-wrap gap-1.5">
+                      {STARTER_VOICE_ARCHETYPES.map((arch) => {
+                        const active = activeVoiceCardId === arch.id;
+                        return (
+                          <button
+                            key={arch.id}
+                            type="button"
+                            onClick={() => applyVoiceCard(arch)}
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border-2 cursor-pointer transition ${
+                              active
+                                ? 'bg-[#F3C454] border-[#2F503B] text-[#171C18]'
+                                : 'bg-[#D1E2CE] dark:bg-[#0F1C14] border-[#365B43]/60 text-[#3C5C47] dark:text-[#A4BFA9] hover:border-[#F3C454]'
+                            }`}
+                            title={arch.personaStyle}
+                          >
+                            {arch.name}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Base Voice + Language + Persona Prompt */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div className="space-y-1">
+                      <FieldLabel text="Voice Timber" />
+                      <select
+                        value={revoiceBaseVoice}
+                        onChange={(e) => setRevoiceBaseVoice(e.target.value as TtsVoiceName)}
+                        className="w-full px-2.5 py-1.5 rounded-xl bg-[#D1E2CE] dark:bg-[#0F1C14] border-2 border-[#365B43] text-xs font-bold text-[#17281E] dark:text-[#F4F8F4]"
+                      >
+                        {TTS_VOICE_OPTIONS.map((v) => (
+                          <option key={v.id} value={v.id} className="bg-white dark:bg-[#15251B]">
+                            {v.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="space-y-1">
+                      <FieldLabel text="Language / Accent" />
+                      <select
+                        value={revoiceLanguage}
+                        onChange={(e) => setRevoiceLanguage(e.target.value)}
+                        className="w-full px-2.5 py-1.5 rounded-xl bg-[#D1E2CE] dark:bg-[#0F1C14] border-2 border-[#365B43] text-xs font-bold text-[#17281E] dark:text-[#F4F8F4]"
+                      >
+                        {TTS_LANGUAGE_OPTIONS.map((l) => (
+                          <option key={l.code} value={l.code} className="bg-white dark:bg-[#15251B]">
+                            {l.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1">
+                    <FieldLabel text="Character Personality & Tone" />
+                    <textarea
+                      rows={2}
+                      value={revoicePersona}
+                      onChange={(e) => {
+                        setRevoicePersona(e.target.value);
+                        setActiveVoiceCardId(null);
+                      }}
+                      placeholder="Describe any voice you imagine (e.g. gravelly sleepy old badger, gentle warm chuckles, slow rambling pace)..."
+                      className="w-full px-3 py-2 rounded-xl bg-[#D1E2CE] dark:bg-[#0F1C14] border-2 border-[#365B43] text-xs font-bold text-[#17281E] dark:text-[#F4F8F4] focus:outline-none focus:border-[#2BB673] resize-none"
+                    />
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2.5">
+                    <label className="inline-flex items-center gap-2 text-xs font-bold text-[#17281E] dark:text-[#F4F8F4] cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={revoicePreserveActing}
+                        onChange={(e) => setRevoicePreserveActing(e.target.checked)}
+                        className="accent-[#2BB673]"
+                      />
+                      <span>Keep my emotion, pacing &amp; cues</span>
+                    </label>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      {compareOriginalId && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            AudioEngine.unlock();
+                            void AudioEngine.playClip(compareOriginalId, {
+                              channelKey: 'audio_studio_card',
+                            });
+                          }}
+                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold ${EMBOSSED_TAB_BASE} ${EMBOSSED_TAB_DARK}`}
+                          title="Compare against the original recorded take"
+                        >
+                          <Play size={12} fill="currentColor" />
+                          <span>Hear Original</span>
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        disabled={revoiceBusy}
+                        onClick={() => void handleActAndRevoice(false)}
+                        className={`inline-flex items-center gap-1.5 px-4 py-1.5 rounded-xl text-xs font-extrabold disabled:opacity-50 ${EMBOSSED_TAB_BASE} ${EMBOSSED_TAB_GREEN}`}
+                      >
+                        {revoiceBusy ? (
+                          <Loader2 size={13} className="animate-spin" />
+                        ) : (
+                          <Sparkles size={13} />
+                        )}
+                        <span>{revoiceBusy ? 'Re-Voicing...' : 'Re-Voice This Clip'}</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Tweak Script & Acting Result Strip */}
+                  {(revoiceScript || revoiceActingNotes) && (
+                    <div className="p-3 rounded-xl bg-[#D1E2CE]/70 dark:bg-[#0F1C14]/85 border-2 border-[#365B43]/50 space-y-2">
+                      {revoiceActingNotes && (
+                        <div className="text-[11px] font-bold text-[#3C5C47] dark:text-[#A4BFA9]">
+                          Detected acting: <span className="text-[#17281E] dark:text-[#F4F8F4]">{revoiceActingNotes}</span>
+                        </div>
+                      )}
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center justify-between gap-1">
+                          <FieldLabel text="Spoken Line & Vocal Cues" />
+                          <div className="flex flex-wrap gap-1">
+                            {TTS_VOCAL_BURST_CHIPS.slice(0, 5).map((chip) => (
+                              <button
+                                key={chip.tag}
+                                type="button"
+                                onClick={() => handleInsertBurstCue(chip.tag)}
+                                title={chip.hint}
+                                className="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-white/70 dark:bg-[#193022] border border-[#365B43]/40 text-[#17281E] dark:text-[#A4BFA9] hover:border-[#2BB673] cursor-pointer"
+                              >
+                                {chip.label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                        <textarea
+                          ref={revoiceScriptRef}
+                          rows={2}
+                          value={revoiceScript}
+                          onChange={(e) => setRevoiceScript(e.target.value)}
+                          className="w-full px-2.5 py-1.5 rounded-lg bg-white/85 dark:bg-[#15251B] border border-[#365B43]/60 text-xs font-bold text-[#17281E] dark:text-[#F4F8F4] resize-none"
+                        />
+                      </div>
+                      <div className="flex justify-end">
+                        <button
+                          type="button"
+                          disabled={revoiceBusy || !revoiceScript.trim()}
+                          onClick={() => void handleActAndRevoice(true)}
+                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-extrabold disabled:opacity-50 ${EMBOSSED_TAB_BASE} ${EMBOSSED_TAB_YELLOW}`}
+                        >
+                          {revoiceBusy ? (
+                            <Loader2 size={12} className="animate-spin" />
+                          ) : (
+                            <RotateCcw size={12} />
+                          )}
+                          <span>Regenerate from Edited Line</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </section>
+              )}
 
               {/* Music-Only Beat & Bar Loop Card */}
               {showBeatTools && (
