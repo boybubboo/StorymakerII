@@ -1,0 +1,9 @@
+{
+  "defaultCharacterFile": "nigel.character.zip",
+  "candidates": [
+    "nigel.character.zip",
+    "default.character.zip",
+    "nigel.glb",
+    "default.glb"
+  ]
+}

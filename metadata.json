@@ -1,0 +1,11 @@
+{
+  "name": "StoryMaker",
+  "description": "Let your story come to life.",
+  "requestFramePermissions": [
+    "microphone",
+    "camera"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
