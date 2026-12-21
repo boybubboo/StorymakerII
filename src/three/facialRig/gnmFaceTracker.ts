@@ -881,6 +881,9 @@ export class LocalGnmFaceTracker {
    * Loads an exported GNM ONNX facial blendshape predictor model locally on WebGPU (with WASM fallback).
    */
   public async loadCustomGnmOnnxModel(file: File): Promise<GnmOnnxModelInfo> {
+    if (!ort.env.wasm.wasmPaths) {
+      ort.env.wasm.wasmPaths = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/';
+    }
     const buffer = new Uint8Array(await file.arrayBuffer());
     const hasWebGpu = typeof navigator !== 'undefined' && 'gpu' in navigator;
 

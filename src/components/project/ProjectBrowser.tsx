@@ -31,6 +31,7 @@ import {
   EMBOSSED_TAB_YELLOW,
 } from '../world/DrawnWorldIcons';
 import { MakerBrandLogo } from '../ui/MakerBrandLogo';
+import { PWAInstallButton } from '../ui/PWAInstallButton';
 import { formatRelativeTime, IconBadge, ThemeToggle } from '../ui/MakerUI';
 import { SavePresetsModal } from './SavePresetsModal';
 
@@ -100,6 +101,7 @@ export const ProjectBrowser: React.FC<{ store: MakerStore }> = ({ store }) => {
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 shrink-0">
+            <PWAInstallButton />
             <ThemeToggle theme={store.theme} onChange={store.setTheme} />
 
             <button

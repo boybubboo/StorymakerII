@@ -12,7 +12,6 @@
     "lint": "tsc --noEmit"
   },
   "dependencies": {
-    "@dimforge/rapier3d-compat": "^0.21.0",
     "@google/genai": "^2.4.0",
     "@mediapipe/tasks-vision": "^1.5.0",
     "@tailwindcss/vite": "^4.3.3",
@@ -24,7 +23,6 @@
     "jolt-physics": "^1.1.2",
     "jszip": "^3.10.2",
     "lucide-react": "^0.546.0",
-    "motion": "^12.23.24",
     "onnxruntime-web": "^1.31.1",
     "react": "^19.0.1",
     "react-dom": "^19.0.1",
@@ -38,7 +36,6 @@
     "@types/node": "^22.14.0",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
-    "autoprefixer": "^10.4.21",
     "esbuild": "^0.28.0",
     "tailwindcss": "^4.3.3",
     "tsx": "^4.21.0",

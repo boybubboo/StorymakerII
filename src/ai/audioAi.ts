@@ -69,6 +69,87 @@ export interface GeneratedSynthResult {
   modelUsed: string;
 }
 
+export interface PreviewFoleyTake {
+  meta: AudioClipMeta;
+  buffer: AudioBuffer;
+  wavBuffer: ArrayBuffer;
+  peaks: number[];
+}
+
+export interface AuditionFoleyTakesResult {
+  takes: PreviewFoleyTake[];
+  baseName: string;
+  isInstantOrganic: boolean;
+}
+
+/**
+ * Generates N variations in memory without saving them to IndexedDB,
+ * letting users audition Take 1 / 2 / 3 side by side and save only the keeper.
+ */
+export async function auditionSynthTakesWithAi(params: {
+  prompt: string;
+  retroMode?: boolean;
+  count?: number;
+}): Promise<AuditionFoleyTakesResult> {
+  const { prompt, retroMode = false, count = 3 } = params;
+  const cleanPrompt = prompt.trim();
+  if (!cleanPrompt) {
+    throw new Error('Describe the sound effect you want to create.');
+  }
+
+  const takeCount = Math.max(1, Math.min(3, count));
+  const matchedPreset = matchOrganicFoleyPreset(cleanPrompt, retroMode);
+  if (matchedPreset) {
+    const takes: PreviewFoleyTake[] = [];
+    for (let i = 0; i < takeCount; i++) {
+      const rendered = await renderOrganicFoleyPreset({
+        presetId: matchedPreset,
+        variantIndex: i,
+        totalVariants: takeCount,
+      });
+      takes.push({
+        meta: rendered.meta,
+        buffer: rendered.buffer,
+        wavBuffer: rendered.wavBuffer,
+        peaks: rendered.peaks,
+      });
+    }
+    const baseName = takes[0]?.meta.name.replace(/ v1$/, '') ?? 'Organic Foley';
+    return { takes, baseName, isInstantOrganic: true };
+  }
+
+  const prefs = loadAiPreferences();
+  const systemPrompt = `You are a film & animation Foley sound designer using Web Audio synthesis (filtered noise bursts, gentle acoustic sine bubbles/droplets, and harmonic tones).
+Your job is to craft realistic, organic, storytelling sound effects — NOT harsh retro arcade/game beeps or metallic thuds.
+STRICT RULES:
+- Return ONLY valid JSON matching the schema below. No markdown fences or commentary.
+- For NATURAL/ORGANIC sounds: build primarily from layered "noise" elements using "pink", "white", or "brown" noise sculpted with gentle low-Q "bandpass", "highpass", or "lowpass" filter sweeps (filterQ 0.5..1.4).
+- NEVER use square/sawtooth waves or harsh low metallic FM synthesis unless the user explicitly asks for metal, anvil, robot, laser, or retro/8-bit.
+- ${retroMode ? 'RETRO MODE IS ON: Favor crisp square/triangle waveforms and set "bitCrush": 6.' : 'Set "bitCrush": 16 and "drive": 0 unless grit/distortion is specifically requested.'}
+- Keep durationSec natural for animation (0.35s..2.2s for one-shot foley, 2.5s..6.0s for ambience beds).
+- TARGET SCHEMA: { "name": string, "kind": "sfx"|"ambience"|"music", "category": string, "loop": boolean, "durationSec": number, "description": string, "echoDelaySec": number, "echoFeedback": number, "drive": number, "bitCrush": number, "normalize": true, "layers": [{ "type": "noise"|"oscillator"|"fm", "waveform": "sine"|"triangle"|"sawtooth"|"square", "noiseColor": "white"|"pink"|"brown", "startSec": number, "durationSec": number, "freqStart": number, "freqEnd": number, "freqCurve": "exponential"|"linear", "fmModFreq": number, "fmModDepth": number, "fmWaveform": "sine"|"triangle"|"square"|"sawtooth", "filterType": "none"|"lowpass"|"highpass"|"bandpass", "filterFreqStart": number, "filterFreqEnd": number, "filterQ": number, "attackSec": number, "decaySec": number, "sustainLevel": number, "releaseSec": number, "gain": number, "pan": number }] }`;
+
+  const userPrompt = `Design an organic, realistic animated film foley sound for: "${cleanPrompt}".${
+    retroMode ? ' Style: retro 8-bit chiptune.' : ' Avoid metallic FM tones or game-like beeps unless explicitly requested.'
+  }`;
+
+  const res = await runContextualAiGeneration({ prefs, systemPrompt, userPrompt });
+  const baseSpec = sanitizeSynthPatchSpec(res.data, cleanPrompt.slice(0, 32), retroMode, cleanPrompt);
+
+  const takes: PreviewFoleyTake[] = [];
+  for (let i = 0; i < takeCount; i++) {
+    const variantSpec = applyVariationToSynthPatch(baseSpec, i, takeCount);
+    const rendered = await renderSynthPatchToBuffer(variantSpec);
+    takes.push({
+      meta: rendered.meta,
+      buffer: rendered.buffer,
+      wavBuffer: rendered.wavBuffer,
+      peaks: rendered.peaks,
+    });
+  }
+  return { takes, baseName: baseSpec.name, isInstantOrganic: false };
+}
+
 export async function generateSynthPatchWithAi(params: {
   prompt: string;
   retroMode?: boolean;

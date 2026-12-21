@@ -27,9 +27,11 @@ import {
   buildAudioScoreSnapshot,
 } from '../../ai/aiAppliers';
 import {
-  generateSynthPatchWithAi,
+  auditionSynthTakesWithAi,
   runSmartClipCleanupWithAi,
+  type PreviewFoleyTake,
 } from '../../ai/audioAi';
+import { matchOrganicFoleyPreset } from '../../utils/audio/organicFoleyEngine';
 import {
   setContextualAiPanelOpen,
   useContextualAiPanelState,
@@ -321,12 +323,17 @@ export const AudioStage: React.FC<{ store: MakerStore }> = ({ store }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const dragHandleRef = useRef<'start' | 'end' | 'playhead' | null>(null);
 
-  // Synth SFX Patcher & Cleanup State
+  // Foley Maker & Cleanup State
   const [showSynthDrawer, setShowSynthDrawer] = useState(false);
   const [synthPrompt, setSynthPrompt] = useState('');
   const [synthRetroMode, setSynthRetroMode] = useState(false);
-  const [synthVariations, setSynthVariations] = useState<1 | 3>(1);
   const [synthBusy, setSynthBusy] = useState(false);
+  const [previewTakes, setPreviewTakes] = useState<PreviewFoleyTake[]>([]);
+  const [previewTakesLabel, setPreviewTakesLabel] = useState('');
+  const [selectedTakeIndex, setSelectedTakeIndex] = useState<number>(0);
+  const [playingTakeIndex, setPlayingTakeIndex] = useState<number | null>(null);
+  const takeSourceRef = useRef<AudioBufferSourceNode | null>(null);
+  const takeCtxRef = useRef<AudioContext | null>(null);
   const [autoCleanOnImport, setAutoCleanOnImport] = useState(true);
   const [cleanupBusy, setCleanupBusy] = useState(false);
   const [cleanupSummary, setCleanupSummary] = useState<string | null>(null);
@@ -445,6 +452,16 @@ export const AudioStage: React.FC<{ store: MakerStore }> = ({ store }) => {
     return () => {
       AudioEngine.stopChannel('audio_studio_editor', 0.03);
       AudioEngine.stopChannel('audio_studio_card', 0.03);
+      try {
+        takeSourceRef.current?.stop();
+      } catch {
+        // already stopped
+      }
+      takeSourceRef.current = null;
+      if (takeCtxRef.current) {
+        void takeCtxRef.current.close().catch(() => {});
+        takeCtxRef.current = null;
+      }
     };
   }, []);
 
@@ -1364,30 +1381,98 @@ export const AudioStage: React.FC<{ store: MakerStore }> = ({ store }) => {
     }
   };
 
-  // Synth SFX Generator
-  const handleGenerateSynthSfx = async () => {
-    if (!synthPrompt.trim() || synthBusy) return;
+  const stopTakePreview = useCallback(() => {
+    try {
+      takeSourceRef.current?.stop();
+    } catch {
+      // ignore if ended
+    }
+    takeSourceRef.current = null;
+    setPlayingTakeIndex(null);
+  }, []);
+
+  const playTakePreview = useCallback(
+    (take: PreviewFoleyTake, index: number) => {
+      if (playingTakeIndex === index) {
+        stopTakePreview();
+        return;
+      }
+      stopTakePreview();
+      AudioEngine.stopChannel('audio_studio_editor', 0.03);
+      AudioEngine.stopChannel('audio_studio_card', 0.03);
+      setIsAuditioning(false);
+      setSelectedTakeIndex(index);
+
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtx) return;
+      if (!takeCtxRef.current || takeCtxRef.current.state === 'closed') {
+        takeCtxRef.current = new AudioCtx();
+      }
+      const ctx = takeCtxRef.current;
+      if (ctx.state === 'suspended') {
+        void ctx.resume().catch(() => {});
+      }
+      const src = ctx.createBufferSource();
+      src.buffer = take.buffer;
+      src.connect(ctx.destination);
+      src.onended = () => {
+        if (takeSourceRef.current === src) {
+          takeSourceRef.current = null;
+          setPlayingTakeIndex(null);
+        }
+      };
+      takeSourceRef.current = src;
+      setPlayingTakeIndex(index);
+      src.start(0);
+    },
+    [playingTakeIndex, stopTakePreview]
+  );
+
+  // Foley Maker: generates 3 in-memory preview takes side by side without cluttering the library
+  const handleGenerateSynthSfx = async (promptOverride?: string, retroOverride?: boolean) => {
+    const activePrompt = (promptOverride ?? synthPrompt).trim();
+    const activeRetro = retroOverride ?? synthRetroMode;
+    if (!activePrompt || synthBusy) return;
+    stopTakePreview();
     setSynthBusy(true);
     setAiError(null);
     try {
-      const res = await generateSynthPatchWithAi({
-        prompt: synthPrompt,
-        retroMode: synthRetroMode,
-        variations: synthVariations,
+      const res = await auditionSynthTakesWithAi({
+        prompt: activePrompt,
+        retroMode: activeRetro,
+        count: 3,
       });
-      if (res.clips.length > 0) {
-        focusClipInEditor(res.clips[0], true);
-        showNotice(
-          res.clips.length > 1
-            ? `Created ${res.clips.length} variants for "${res.spec.name}" — ready to test`
-            : `Created "${res.spec.name}" (${formatAudioDuration(res.clips[0].durationSec)})`
-        );
+      setPreviewTakes(res.takes);
+      setPreviewTakesLabel(res.baseName);
+      setSelectedTakeIndex(0);
+      if (res.takes[0]) {
+        showNotice(`Ready — compare Take 1, 2 & 3 for "${res.baseName}"`);
+        playTakePreview(res.takes[0], 0);
       }
     } catch (err) {
-      setAiError(err instanceof Error ? err.message : 'Synth SFX generation failed.');
+      setAiError(err instanceof Error ? err.message : 'Foley generation failed.');
     } finally {
       setSynthBusy(false);
     }
+  };
+
+  const handleSaveSelectedTake = async () => {
+    const take = previewTakes[selectedTakeIndex];
+    if (!take) return;
+    stopTakePreview();
+    const cleanName = previewTakesLabel.trim() || take.meta.name.replace(/ v\d+$/, '');
+    const savedMeta: AudioClipMeta = {
+      ...take.meta,
+      name: cleanName,
+    };
+    await saveAudioRecord(savedMeta, take.wavBuffer);
+    AudioEngine.clearAudioClipCache(savedMeta.id);
+    setPreviewTakes([]);
+    setPreviewTakesLabel('');
+    focusClipInEditor(savedMeta, false);
+    showNotice(`Saved "${savedMeta.name}" to your ${labelForKind(savedMeta.kind)} library`);
   };
 
   // Smart silence cleanup (keeps the clip inside its current section)
@@ -2052,22 +2137,12 @@ export const AudioStage: React.FC<{ store: MakerStore }> = ({ store }) => {
                     />
                     <span>Retro</span>
                   </label>
-                  <select
-                    value={synthVariations}
-                    onChange={(e) => setSynthVariations(Number(e.target.value) === 3 ? 3 : 1)}
-                    aria-label="Variations count"
-                    className="px-2.5 py-1 rounded-lg bg-[#D1E2CE] dark:bg-[#0F1C14] border-2 border-[#365B43] text-[11px] font-bold text-slate-900 dark:text-white"
-                  >
-                    <option value={1} className="bg-white dark:bg-[#15251B]">
-                      1x Clip
-                    </option>
-                    <option value={3} className="bg-white dark:bg-[#15251B]">
-                      3x Variations
-                    </option>
-                  </select>
                   <button
                     type="button"
-                    onClick={() => setShowSynthDrawer(false)}
+                    onClick={() => {
+                      stopTakePreview();
+                      setShowSynthDrawer(false);
+                    }}
                     aria-label="Close Foley Maker"
                     className="p-1 rounded-lg text-[#41644D] dark:text-[#9CB8A5] hover:text-slate-900 dark:hover:text-white"
                   >
@@ -2098,7 +2173,7 @@ export const AudioStage: React.FC<{ store: MakerStore }> = ({ store }) => {
                   ) : (
                     <Sparkles size={13} />
                   )}
-                  <span>{synthBusy ? 'Generating...' : 'Generate WAV'}</span>
+                  <span>{synthBusy ? 'Generating...' : 'Generate 3 Takes'}</span>
                 </button>
               </div>
 
@@ -2108,8 +2183,12 @@ export const AudioStage: React.FC<{ store: MakerStore }> = ({ store }) => {
                     key={starter.label}
                     type="button"
                     onClick={() => {
+                      const nextRetro = starter.retro ?? false;
                       setSynthPrompt(starter.prompt);
-                      if (starter.retro !== undefined) setSynthRetroMode(starter.retro);
+                      setSynthRetroMode(nextRetro);
+                      if (matchOrganicFoleyPreset(starter.prompt, nextRetro)) {
+                        void handleGenerateSynthSfx(starter.prompt, nextRetro);
+                      }
                     }}
                     className={`px-2.5 py-1 rounded-lg text-[11px] font-bold ${EMBOSSED_TAB_BASE} ${EMBOSSED_TAB_DARKER}`}
                   >
@@ -2117,6 +2196,95 @@ export const AudioStage: React.FC<{ store: MakerStore }> = ({ store }) => {
                   </button>
                 ))}
               </div>
+
+              {/* Compact Take 1 / 2 / 3 Audition Row (only saves the keeper) */}
+              {previewTakes.length > 0 && (
+                <div className="pt-2 border-t border-[#365B43]/40 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-black text-[#41644D] dark:text-[#9CB8A5]">
+                      Compare takes for{' '}
+                      <span className="text-slate-900 dark:text-white">{previewTakesLabel}</span>
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={synthBusy}
+                        onClick={() => void handleGenerateSynthSfx()}
+                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold disabled:opacity-45 ${EMBOSSED_TAB_BASE} ${EMBOSSED_TAB_DARKER}`}
+                        title="Generate 3 fresh random takes"
+                      >
+                        <RotateCcw size={11} />
+                        <span>Re-roll</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleSaveSelectedTake()}
+                        className={`inline-flex items-center gap-1 px-3 py-1 rounded-lg text-[11px] font-black ${EMBOSSED_TAB_BASE} ${EMBOSSED_TAB_GREEN}`}
+                      >
+                        <Save size={11} />
+                        <span>Save Take {selectedTakeIndex + 1}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          stopTakePreview();
+                          setPreviewTakes([]);
+                          setPreviewTakesLabel('');
+                        }}
+                        aria-label="Discard preview takes"
+                        className="p-1 rounded-lg text-[#41644D] dark:text-[#9CB8A5] hover:text-slate-900 dark:hover:text-white"
+                      >
+                        <X size={13} />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    {previewTakes.map((take, idx) => {
+                      const isSelected = selectedTakeIndex === idx;
+                      const isPlaying = playingTakeIndex === idx;
+                      const color = colorForKind(take.meta.kind);
+                      return (
+                        <button
+                          key={take.meta.id}
+                          type="button"
+                          onClick={() => playTakePreview(take, idx)}
+                          className={`flex items-center gap-2.5 p-2 rounded-xl border-2 text-left transition cursor-pointer ${
+                            isSelected
+                              ? 'bg-white/95 dark:bg-[#1A3324] border-[#F3C454] shadow-xs'
+                              : 'bg-[#D1E2CE]/70 dark:bg-[#0F1C14]/80 border-[#365B43] hover:border-[#F3C454]/60'
+                          }`}
+                        >
+                          <span
+                            className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0 border-2 border-[#2F503B]"
+                            style={{
+                              backgroundColor: isPlaying ? '#F2545B' : color,
+                              color: isPlaying ? '#FFFFFF' : '#171C18',
+                            }}
+                          >
+                            {isPlaying ? (
+                              <Square size={10} fill="currentColor" />
+                            ) : (
+                              <Play size={11} fill="currentColor" className="ml-0.5" />
+                            )}
+                          </span>
+                          <div className="min-w-0 flex-1 space-y-0.5">
+                            <div className="flex items-center justify-between gap-1">
+                              <span className="text-[11px] font-black text-slate-900 dark:text-white">
+                                Take {idx + 1}
+                              </span>
+                              <span className="text-[10px] font-bold text-[#41644D] dark:text-[#9CB8A5] tabular-nums">
+                                {formatAudioDuration(take.meta.durationSec)}
+                              </span>
+                            </div>
+                            <MiniWaveform peaks={take.peaks} color={color} height={16} />
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </section>
           )}
 
