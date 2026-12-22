@@ -30,7 +30,7 @@ interface StoryRightPuppetPartSectionProps {
   part: StoryPuppetPartId;
   activeCharacter: StorySceneItem | null;
   onUpdateSceneItem: (id: string, patch: Partial<StorySceneItem>) => void;
-  onSelectPuppetPart: (part: StoryPuppetPartId) => void;
+  onSelectPuppetPart: (part: StoryPuppetPartId | null) => void;
   onUpdatePuppetJoint: (
     itemId: string,
     part: StoryPuppetPartId,
@@ -81,6 +81,14 @@ export const StoryRightPuppetPartSection: React.FC<StoryRightPuppetPartSectionPr
     <div className="p-2.5 rounded-xl bg-[#D1E2CE]/75 dark:bg-[#0F1C14] border-2 border-[#365B43] space-y-2.5">
       <div className="flex items-center justify-between gap-2">
         <div>
+          <button
+            type="button"
+            onClick={() => onSelectPuppetPart(null)}
+            className="text-[10px] font-black text-emerald-800 dark:text-[#F3C454] hover:underline flex items-center gap-1 mb-0.5"
+            title="Return to character motion & properties inspector"
+          >
+            ← Character Inspector
+          </button>
           <div className="text-xs font-extrabold text-slate-900 dark:text-white">
             {partDef.label}
           </div>

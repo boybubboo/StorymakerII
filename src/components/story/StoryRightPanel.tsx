@@ -134,7 +134,7 @@ interface StoryRightPanelProps {
   onMatchCameraToCurrentView: (camId: string) => void;
   onApplyMotionToCharacter: (preset: StoryMotionPresetDef, speed: number, mirror: boolean) => void;
   onAddMotionToChain: (step: StoryMotionChainStep) => void;
-  onSelectPuppetPart: (part: StoryPuppetPartId) => void;
+  onSelectPuppetPart: (part: StoryPuppetPartId | null) => void;
   onUpdatePuppetJoint: (
     itemId: string,
     part: StoryPuppetPartId,
@@ -777,7 +777,10 @@ export const StoryRightPanel: React.FC<StoryRightPanelProps> = ({
                   onSelectCharacterExpression={onSelectCharacterExpression}
                   onResetFaceToNeutral={onResetFaceToNeutral}
                   onSelectPuppetPart={onSelectPuppetPart}
+                  onUpdatePuppetJoint={onUpdatePuppetJoint}
+                  onResetPuppetJoint={onResetPuppetJoint}
                   onUpdateHandPose={onUpdateHandPose}
+                  onUpdateMotionStep={onUpdateMotionStep}
                   onBakePropPhysics={onBakePropPhysics}
                   onSmoothItemPath={onSmoothItemPath}
                   onDropItemToSurface={onDropItemToSurface}
@@ -972,6 +975,7 @@ export const StoryRightPanel: React.FC<StoryRightPanelProps> = ({
             itemId={resolvedContext.itemId}
             stepId={resolvedContext.stepId}
             playhead={playhead}
+            store={store}
             onUpdateMotionStep={onUpdateMotionStep}
             onSplitMotionStep={onSplitMotionStep}
             onDuplicateMotionStep={onDuplicateMotionStep}

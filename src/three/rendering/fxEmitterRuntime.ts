@@ -60,20 +60,65 @@ type SpriteKind =
   | 'petal';
 
 const spriteTextureCache = new Map<SpriteKind, THREE.CanvasTexture>();
-const customFxTextureCache = new Map<string, THREE.Texture>();
-const customFxTextureLoader = new THREE.TextureLoader();
+const customFxTextureCache = new Map<string, THREE.CanvasTexture>();
 
-function getCustomFxTexture(dataUrl: string): THREE.Texture {
+function getCustomFxTexture(dataUrl: string): THREE.CanvasTexture {
   const existing = customFxTextureCache.get(dataUrl);
   if (existing) return existing;
-  const tex = customFxTextureLoader.load(dataUrl, () => {
-    tex.needsUpdate = true;
-  });
+
+  // Check if image can be decoded immediately from dataUrl
+  const img = new Image();
+  img.src = dataUrl;
+  const isSyncReady = img.complete && (img.naturalWidth || img.width) > 0;
+
+  const initialW = isSyncReady ? img.naturalWidth || img.width : 16;
+  const initialH = isSyncReady ? img.naturalHeight || img.height : 16;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = initialW;
+  canvas.height = initialH;
+  const initCtx = canvas.getContext('2d');
+  if (initCtx) {
+    if (isSyncReady) {
+      initCtx.drawImage(img, 0, 0, initialW, initialH);
+    } else {
+      initCtx.fillStyle = '#FFFFFF';
+      initCtx.fillRect(0, 0, 16, 16);
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.ClampToEdgeWrapping;
   tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.generateMipmaps = false;
   tex.needsUpdate = true;
   customFxTextureCache.set(dataUrl, tex);
+
+  if (!isSyncReady) {
+    img.onload = () => {
+      try {
+        const w = img.naturalWidth || img.width;
+        const h = img.naturalHeight || img.height;
+        if (w > 0 && h > 0) {
+          const fullCanvas = document.createElement('canvas');
+          fullCanvas.width = w;
+          fullCanvas.height = h;
+          const drawCtx = fullCanvas.getContext('2d');
+          if (drawCtx) {
+            drawCtx.drawImage(img, 0, 0, w, h);
+            tex.image = fullCanvas;
+            tex.needsUpdate = true;
+          }
+        }
+      } catch {
+        // Keep initial white canvas fallback safely
+      }
+    };
+  }
+
   return tex;
 }
 
@@ -1588,6 +1633,13 @@ function mirrorGeometryX(src: THREE.BufferGeometry): THREE.BufferGeometry {
   for (let i = 0; i < pos.count; i++) {
     pos.setX(i, -pos.getX(i));
   }
+  const uv = geo.getAttribute('uv');
+  if (uv) {
+    for (let i = 0; i < uv.count; i++) {
+      uv.setX(i, 1.0 - uv.getX(i));
+    }
+    uv.needsUpdate = true;
+  }
   const idx = geo.getIndex();
   if (idx) {
     const arr = idx.array;
@@ -1604,6 +1656,12 @@ function mirrorGeometryX(src: THREE.BufferGeometry): THREE.BufferGeometry {
       const z1 = pos.getZ(i + 1);
       pos.setXYZ(i + 1, pos.getX(i + 2), pos.getY(i + 2), pos.getZ(i + 2));
       pos.setXYZ(i + 2, x1, y1, z1);
+      if (uv) {
+        const u1 = uv.getX(i + 1);
+        const v1 = uv.getY(i + 1);
+        uv.setXY(i + 1, uv.getX(i + 2), uv.getY(i + 2));
+        uv.setXY(i + 2, u1, v1);
+      }
     }
   }
   pos.needsUpdate = true;
@@ -1994,8 +2052,26 @@ function buildDragonflyRightWingGeometry(): THREE.BufferGeometry {
   g1.dispose();
   g2.dispose();
 
+  const uvArr = new Float32Array(totalV * 2);
+  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+  for (let i = 0; i < totalV; i++) {
+    const x = posArr[i * 3];
+    const z = posArr[i * 3 + 2];
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (z < minZ) minZ = z;
+    if (z > maxZ) maxZ = z;
+  }
+  const spanX = Math.max(0.001, maxX - minX);
+  const spanZ = Math.max(0.001, maxZ - minZ);
+  for (let i = 0; i < totalV; i++) {
+    uvArr[i * 2] = (posArr[i * 3] - minX) / spanX;
+    uvArr[i * 2 + 1] = (posArr[i * 3 + 2] - minZ) / spanZ;
+  }
+
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(posArr, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvArr, 2));
   geo.setAttribute('color', new THREE.BufferAttribute(colArr, 3));
   geo.computeVertexNormals();
   return geo;
@@ -2663,10 +2739,10 @@ export class FxEmitterRuntime {
       : null;
     const baseWingOpacity = isBroadWing ? 0.95 : isBird ? 0.96 : isDragonfly ? 0.62 : isFirefly ? 0.18 : 0.54;
     const effectiveWingOpacity = THREE.MathUtils.clamp(baseWingOpacity * (cfg.opacity ?? 1), 0.08, 1.0);
-    const wingMatL = new THREE.MeshStandardMaterial({
+    const wingMat = new THREE.MeshStandardMaterial({
       color: '#FFFFFF',
       map: customWingTex ?? undefined,
-      alphaTest: customWingTex ? 0.08 : 0,
+      alphaTest: customWingTex ? 0.04 : 0,
       vertexColors: customWingTex ? false : hasVertexColorWing,
       emissive: cfg.glowEnabled && !isFirefly ? cfg.endColor : isDragonfly ? cfg.endColor : '#000000',
       emissiveIntensity: cfg.glowEnabled && !isFirefly ? 0.45 : isDragonfly ? 0.14 : 0,
@@ -2678,10 +2754,9 @@ export class FxEmitterRuntime {
       side: THREE.DoubleSide,
       depthWrite: (isBroadWing || isBird) && !customWingTex && effectiveWingOpacity > 0.9,
     });
-    const wingMatR = wingMatL.clone();
 
-    const leftWingMesh = new THREE.InstancedMesh(leftWingGeo, wingMatL, cap);
-    const rightWingMesh = new THREE.InstancedMesh(rightWingGeo, wingMatR, cap);
+    const leftWingMesh = new THREE.InstancedMesh(leftWingGeo, wingMat, cap);
+    const rightWingMesh = new THREE.InstancedMesh(rightWingGeo, wingMat, cap);
     leftWingMesh.frustumCulled = false;
     rightWingMesh.frustumCulled = false;
 

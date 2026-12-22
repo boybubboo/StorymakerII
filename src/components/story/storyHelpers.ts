@@ -2309,4 +2309,38 @@ export function getFormatBadgeStyle(badge: StoryAnimationFormatBadge): string {
   }
 }
 
+export const STORY_MOTION_PRESET_DEFAULTS_STORAGE_KEY = 'story_motion_preset_defaults';
+
+export function loadStoryMotionPresetDefaults(): Record<string, Partial<StoryMotionChainStep>> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = window.localStorage.getItem(STORY_MOTION_PRESET_DEFAULTS_STORAGE_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
+export function saveStoryMotionPresetDefaults(
+  defaults: Record<string, Partial<StoryMotionChainStep>>
+): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(
+      STORY_MOTION_PRESET_DEFAULTS_STORAGE_KEY,
+      JSON.stringify(defaults)
+    );
+  } catch {
+    // ignore
+  }
+}
+
+export function getStoryMotionPresetDefault(
+  presetKey: string
+): Partial<StoryMotionChainStep> | null {
+  const map = loadStoryMotionPresetDefaults();
+  return map[presetKey] ?? null;
+}
+
+
 

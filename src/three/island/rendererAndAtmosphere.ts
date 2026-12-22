@@ -1191,6 +1191,8 @@ function getSharedMergedCloudGeometry(variant = 0): THREE.BufferGeometry {
       [2.25, -0.1, -0.25, 1.75, 1.2, 0.7, 1.0],
       [-0.85, 0.95, 0.18, 1.55, 1.05, 0.88, 0.95],
       [1.05, 0.82, -0.15, 1.45, 1.0, 0.84, 0.92],
+      [-1.65, 0.58, -0.22, 1.15, 0.95, 0.8, 0.9],
+      [1.85, 0.45, 0.2, 1.2, 0.98, 0.78, 0.88],
     ],
     [
       [0, 0.15, 0, 2.55, 1.45, 0.7, 1.05],
@@ -1198,12 +1200,16 @@ function getSharedMergedCloudGeometry(variant = 0): THREE.BufferGeometry {
       [2.4, -0.18, 0.3, 1.65, 1.12, 0.66, 0.94],
       [0.35, 1.08, 0.1, 1.68, 1.08, 0.9, 0.98],
       [-1.15, 0.72, -0.22, 1.38, 1.0, 0.82, 0.9],
+      [-0.55, 1.25, 0.25, 1.15, 0.9, 0.85, 0.88],
+      [1.65, 0.65, -0.18, 1.22, 0.95, 0.8, 0.9],
     ],
     [
       [-0.4, 0.18, 0, 2.15, 1.25, 0.72, 1.0],
       [1.55, 0.08, 0.25, 1.88, 1.18, 0.7, 0.96],
       [-2.15, -0.2, 0.2, 1.35, 1.08, 0.64, 0.88],
       [0.55, 0.92, -0.12, 1.48, 1.02, 0.88, 0.94],
+      [-1.15, 0.75, 0.18, 1.2, 0.92, 0.82, 0.9],
+      [2.35, 0.25, -0.15, 1.05, 0.88, 0.75, 0.85],
     ],
   ];
 
@@ -1609,13 +1615,56 @@ const skyCellPuffTsl = Fn(([pIn]: [any]) => {
       const rx = skyHash21Tsl(cellId.add(vec2(17.1, 31.7)));
       const ry = skyHash21Tsl(cellId.add(vec2(59.3, 11.9)));
       const rSize = skyHash21Tsl(cellId.add(vec2(91.7, 43.1)));
-      const center = off.add(vec2(0.18, 0.18)).add(vec2(rx, ry).mul(0.64));
-      const diff = fp.sub(center);
-      const stretch = mix(float(0.75), float(1.38), rSize);
-      const dist = length(vec2(diff.x.div(stretch), diff.y.mul(1.12)));
-      const rad = mix(float(0.26), float(0.52), rSize);
-      const lobe = float(1.0).sub(smoothstep(rad.mul(0.18), rad, dist));
-      maxLobe.assign(max(maxLobe, lobe));
+      const hA = skyHash21Tsl(cellId.add(vec2(33.7, 71.9)));
+      const hB = skyHash21Tsl(cellId.add(vec2(83.1, 19.3)));
+      const hC = skyHash21Tsl(cellId.add(vec2(47.5, 62.1)));
+      const hD = skyHash21Tsl(cellId.add(vec2(13.9, 87.5)));
+
+      const center = off.add(vec2(0.16, 0.16)).add(vec2(rx, ry).mul(0.68));
+      const radBase = mix(float(0.24), float(0.44), rSize);
+
+      // Lobe 0: Main Base Oval (wide bottom cushion)
+      const diff0 = fp.sub(center.add(vec2(hA.sub(0.5).mul(radBase).mul(0.25), radBase.mul(-0.06))));
+      const stretch0 = mix(float(1.15), float(1.55), hB);
+      const dist0 = length(vec2(diff0.x.div(stretch0), diff0.y.mul(1.15)));
+      const rad0 = radBase.mul(mix(float(0.92), float(1.22), hC));
+      const lobe0 = float(1.0).sub(smoothstep(rad0.mul(0.16), rad0, dist0));
+
+      // Lobe 1: High Top Dome (soaring puffy crest)
+      const diff1 = fp.sub(center.add(vec2(hB.sub(0.5).mul(radBase).mul(0.42), radBase.mul(mix(float(0.32), float(0.56), hD)))));
+      const stretch1 = mix(float(0.88), float(1.22), hC);
+      const dist1 = length(vec2(diff1.x.div(stretch1), diff1.y.mul(0.96)));
+      const rad1 = radBase.mul(mix(float(0.68), float(0.96), hA));
+      const lobe1 = float(1.0).sub(smoothstep(rad1.mul(0.16), rad1, dist1));
+
+      // Lobe 2: Left Shoulder Dome
+      const diff2 = fp.sub(center.add(vec2(radBase.mul(mix(float(-0.42), float(-0.76), hC)), radBase.mul(hA.sub(0.38).mul(0.48)))));
+      const stretch2 = mix(float(0.92), float(1.32), hD);
+      const dist2 = length(vec2(diff2.x.div(stretch2), diff2.y.mul(1.06)));
+      const rad2 = radBase.mul(mix(float(0.55), float(0.84), hB));
+      const lobe2 = float(1.0).sub(smoothstep(rad2.mul(0.16), rad2, dist2));
+
+      // Lobe 3: Right Shoulder Dome
+      const diff3 = fp.sub(center.add(vec2(radBase.mul(mix(float(0.42), float(0.76), hD)), radBase.mul(hB.sub(0.38).mul(0.48)))));
+      const stretch3 = mix(float(0.92), float(1.32), hA);
+      const dist3 = length(vec2(diff3.x.div(stretch3), diff3.y.mul(1.06)));
+      const rad3 = radBase.mul(mix(float(0.56), float(0.86), hC));
+      const lobe3 = float(1.0).sub(smoothstep(rad3.mul(0.16), rad3, dist3));
+
+      // Lobe 4: Top-Left Cauliflower Accent
+      const diff4 = fp.sub(center.add(vec2(radBase.mul(mix(float(-0.20), float(-0.48), hA)), radBase.mul(mix(float(0.42), float(0.72), hB)))));
+      const dist4 = length(vec2(diff4.x.div(1.05), diff4.y));
+      const rad4 = radBase.mul(mix(float(0.38), float(0.64), hD));
+      const lobe4 = float(1.0).sub(smoothstep(rad4.mul(0.16), rad4, dist4));
+
+      // Lobe 5: Top-Right Cauliflower Accent
+      const diff5 = fp.sub(center.add(vec2(radBase.mul(mix(float(0.20), float(0.48), hB)), radBase.mul(mix(float(0.38), float(0.68), hC)))));
+      const dist5 = length(vec2(diff5.x.div(1.05), diff5.y));
+      const rad5 = radBase.mul(mix(float(0.36), float(0.62), hA));
+      const lobe5 = float(1.0).sub(smoothstep(rad5.mul(0.16), rad5, dist5));
+
+      const clusterLobe = max(max(max(max(max(lobe0, lobe1), lobe2), lobe3), lobe4), lobe5);
+      maxLobe.assign(max(maxLobe, clusterLobe));
     }
   }
   return maxLobe;
@@ -1846,27 +1895,47 @@ export function ensureSkyDome(scene: THREE.Scene, radiusScale = 1.0) {
           const edgeDetail = clamp(uCloudEdgeDetail, 0.0, 1.0);
           const sepAmt = clamp(uCloudSeparation, 0.0, 1.0);
 
-          // Domain warp scales cleanly with softness + edge detail (low edgeDetail -> smooth sculpted Pixar billows)
-          const warpN = skyValueNoiseTsl(skyUV.mul(1.5).add(drift.mul(0.8)));
-          const warpStrength = mix(0.05, 0.46, uCloudSoftness).mul(mix(0.22, 1.0, edgeDetail));
-          const warpedUV = skyUV.add(vec2(warpN.sub(0.5), warpN.mul(0.7).sub(0.35)).mul(warpStrength));
+          // Domain warp with both macro billow drift and high-frequency edge turbulence
+          const warpMacro = skyValueNoiseTsl(skyUV.mul(1.6).add(drift.mul(0.8)));
+          const warpMicro = skyValueNoiseTsl(skyUV.mul(7.2).sub(drift.mul(1.5)));
+          const warpStrength = mix(float(0.06), float(0.36), uCloudSoftness).add(edgeDetail.mul(0.14));
+          const warpedUV = skyUV.add(
+            vec2(warpMacro.sub(0.5), warpMacro.mul(0.7).sub(0.35)).mul(warpStrength)
+          ).add(
+            vec2(warpMicro.sub(0.5), warpMicro.mul(0.8).sub(0.4)).mul(edgeDetail.mul(0.09))
+          );
 
           const n1 = skyFbmCloudTsl(warpedUV.add(drift));
           const n2 = skyValueNoiseTsl(warpedUV.mul(2.35).sub(drift.mul(1.38)));
           const noiseCombo = n1.mul(0.72).add(n2.mul(0.28));
 
-          // Separated individual cloud islands using 2-tier cellular billows masked cleanly from open sky
+          // Separated individual cloud islands using multi-lobe compound billows + smaller satellite tufts
           const cellPrimary = skyCellPuffTsl(warpedUV.mul(0.56).add(drift.mul(0.82)));
           const cellBumps = skyCellPuffTsl(
-            warpedUV.mul(1.16).add(vec2(3.7, 1.9)).add(drift.mul(0.92))
+            warpedUV.mul(1.18).add(vec2(3.7, 1.9)).add(drift.mul(0.92))
           );
-          const puffBody = clamp(
-            cellPrimary.mul(0.78).add(cellPrimary.mul(cellBumps).mul(0.46)),
-            0.0,
-            1.0
+          // Union allows smaller satellite puffy ovals to bubble out naturally along the perimeter
+          const puffBody = max(cellPrimary, cellBumps.mul(0.72));
+
+          // Multi-scale high-frequency edge billow noise (small, radical cauliflower tufts along the silhouette)
+          const nEdgeSmall = skyValueNoiseTsl(warpedUV.mul(6.4).add(vec2(1.3, 4.7)).sub(drift.mul(1.4)));
+          const nEdgeMicro = skyValueNoiseTsl(warpedUV.mul(14.2).sub(vec2(7.1, 2.3)).add(drift.mul(2.1)));
+          const billowNoise = nEdgeSmall.mul(0.62).add(nEdgeMicro.mul(0.38)).sub(0.48);
+
+          // Radical edge billow scallops scale directly with Edge Detail slider
+          const edgeScallopPower = mix(float(0.32), float(1.15), edgeDetail);
+          // Concentrated at the boundary perimeter so cloud interior stays dense, creamy, and solid
+          const rimFactor = smoothstep(float(0.04), float(0.24), puffBody)
+            .mul(float(1.0).sub(smoothstep(float(0.42), float(0.82), puffBody)));
+
+          const sculptedPuff = clamp(
+            puffBody.add(billowNoise.mul(edgeScallopPower).mul(rimFactor)),
+            float(0.0),
+            float(1.0)
           );
-          const detailMod = mix(float(0.9), noiseCombo.mul(1.34), mix(0.16, 0.96, edgeDetail));
-          const isolatedCloud = clamp(puffBody.mul(detailMod), 0.0, 1.0);
+
+          const detailMod = mix(float(0.94), noiseCombo.mul(1.22), mix(0.12, 0.75, edgeDetail));
+          const isolatedCloud = clamp(sculptedPuff.mul(detailMod), float(0.0), float(1.0));
 
           const rawCloud = mix(noiseCombo, isolatedCloud, sepAmt).toVar();
           const sunOffset = vec2(sunDirN.x, sunDirN.z).mul(0.16);
@@ -1895,7 +1964,7 @@ export function ensureSkyDome(scene: THREE.Scene, radiusScale = 1.0) {
           const topSlope = clamp(rawCloud.sub(upMaskVal).mul(2.35).add(0.56), 0.0, 1.0);
 
           const threshold = mix(mix(0.82, 0.25, uCloudDensity), mix(0.72, 0.14, uCloudDensity), sepAmt);
-          const featherSpan = mix(0.035, 0.44, uCloudSoftness);
+          const featherSpan = mix(0.022, 0.30, uCloudSoftness);
           const cloudMask = smoothstep(threshold, threshold.add(featherSpan), rawCloud);
           const contrastT = clamp(uHorizonContrast.sub(0.5).div(1.5), 0.0, 1.0);
           const horizonEnd = mix(0.22, 0.06, contrastT);

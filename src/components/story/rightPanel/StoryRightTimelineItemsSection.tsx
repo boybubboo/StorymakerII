@@ -1,5 +1,6 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
+  BookmarkCheck,
   Camera,
   Copy,
   Eye,
@@ -11,10 +12,12 @@ import {
   Pin,
   Repeat,
   Scissors,
+  Sparkles,
   Sun,
   Trash2,
 } from 'lucide-react';
 import type {
+  CustomMotionPreset,
   StoryAnimationLayer,
   StoryAnimLayerMask,
   StoryBeatMarker,
@@ -24,6 +27,8 @@ import type {
   StorySceneKeyframe,
   StorySceneState,
 } from '../../../types/maker';
+import type { MakerStore } from '../../../store/useMakerStore';
+import { uid } from '../../../utils/terrain';
 import {
   EMBOSSED_TAB_BASE,
   EMBOSSED_TAB_DARK,
@@ -33,7 +38,10 @@ import {
 import {
   clampNum,
   formatFrameTimecode,
+  getStoryMotionPresetDefault,
+  loadStoryMotionPresetDefaults,
   resolveMotionChainSpans,
+  saveStoryMotionPresetDefaults,
   STORY_LOOK_PRESETS,
 } from '../storyHelpers';
 import {
@@ -55,6 +63,7 @@ interface StoryRightMotionClipSectionProps {
   itemId: string;
   stepId: string;
   playhead: number;
+  store?: MakerStore;
   onUpdateMotionStep: (
     itemId: string,
     stepId: string,
@@ -70,6 +79,7 @@ export const StoryRightMotionClipSection: React.FC<StoryRightMotionClipSectionPr
   itemId,
   stepId,
   playhead,
+  store,
   onUpdateMotionStep,
   onSplitMotionStep,
   onDuplicateMotionStep,
@@ -77,6 +87,10 @@ export const StoryRightMotionClipSection: React.FC<StoryRightMotionClipSectionPr
 }) => {
   const item = sceneState.items.find((i) => i.id === itemId);
   const step = item?.motionChain?.find((s) => s.id === stepId);
+  const [saveStatusMsg, setSaveStatusMsg] = useState<string | null>(null);
+  const [showSaveNewModal, setShowSaveNewModal] = useState(false);
+  const [newMotionName, setNewMotionName] = useState('');
+
   if (!item || !step) return null;
   const dur = Math.max(1, sceneState.duration);
   const spans = resolveMotionChainSpans(item.motionChain ?? []);
@@ -101,10 +115,197 @@ export const StoryRightMotionClipSection: React.FC<StoryRightMotionClipSectionPr
         .pop()
     : undefined;
 
+  const handleSaveAsDefault = () => {
+    const activeLayer = item ? getActiveTargetLayer(item) : null;
+    const defaults = loadStoryMotionPresetDefaults();
+    const effectivePuppetPose = step.puppetPose ?? activeLayer?.puppetPose ?? item.puppetPose;
+    const effectiveHandPoses =
+      step.mixControl?.handPoses ?? activeLayer?.handPoses ?? item.handPoses;
+
+    const presetKey = step.presetId || step.slot;
+    defaults[presetKey] = {
+      speed: step.speed,
+      blendIn: step.blendIn,
+      blendOut: step.blendOut,
+      mirror: step.mirror,
+      loop: step.loop,
+      holdPose: step.holdPose,
+      walkGait: step.walkGait,
+      puppetPose: effectivePuppetPose ? { ...effectivePuppetPose } : undefined,
+      handPoses: effectiveHandPoses ? { ...effectiveHandPoses } : undefined,
+    };
+    if (step.slot && step.slot !== presetKey) {
+      defaults[step.slot] = defaults[presetKey];
+    }
+    saveStoryMotionPresetDefaults(defaults);
+
+    onUpdateMotionStep(item.id, step.id, {
+      puppetPose: effectivePuppetPose ? { ...effectivePuppetPose } : undefined,
+      mixControl: {
+        ...(step.mixControl ?? {}),
+        handPoses: effectiveHandPoses ? { ...effectiveHandPoses } : undefined,
+      },
+    });
+
+    setSaveStatusMsg(`✓ Saved as default for ${step.label}`);
+    setTimeout(() => setSaveStatusMsg(null), 3500);
+  };
+
+  const handleConfirmSaveNewMotion = () => {
+    const activeLayer = item ? getActiveTargetLayer(item) : null;
+    const effectivePuppetPose = step.puppetPose ?? activeLayer?.puppetPose ?? item.puppetPose;
+    const effectiveHandPoses =
+      step.mixControl?.handPoses ?? activeLayer?.handPoses ?? item.handPoses;
+    const newId = `mot_custom_${uid()}`;
+    const name = newMotionName.trim() || `${step.label} (Custom)`;
+
+    if (store?.updateProject) {
+      const newPreset: CustomMotionPreset = {
+        id: newId,
+        name,
+        slot: step.slot,
+        category: 'custom',
+        duration: (step.sourceDurationSec ?? 2.0) / Math.max(0.2, step.speed),
+        loop: Boolean(step.loop),
+        easing: 'easeOut',
+        keyframes: [],
+        updatedAt: new Date().toISOString(),
+        blendInSec: step.blendIn,
+        blendOutSec: step.blendOut,
+        sourcePresetId: step.presetId,
+        sourceType: 'custom',
+      };
+      store.updateProject(`Save custom motion "${name}"`, (proj) => {
+        const lib = proj.customMotionLibrary ?? [];
+        return {
+          ...proj,
+          customMotionLibrary: [...lib.filter((p) => p.id !== newId), newPreset],
+        };
+      });
+    }
+
+    const defaults = loadStoryMotionPresetDefaults();
+    defaults[newId] = {
+      speed: step.speed,
+      blendIn: step.blendIn,
+      blendOut: step.blendOut,
+      mirror: step.mirror,
+      loop: step.loop,
+      holdPose: step.holdPose,
+      walkGait: step.walkGait,
+      puppetPose: effectivePuppetPose ? { ...effectivePuppetPose } : undefined,
+      handPoses: effectiveHandPoses ? { ...effectiveHandPoses } : undefined,
+    };
+    saveStoryMotionPresetDefaults(defaults);
+
+    onUpdateMotionStep(item.id, step.id, {
+      presetId: newId,
+      label: name,
+      puppetPose: effectivePuppetPose ? { ...effectivePuppetPose } : undefined,
+      mixControl: {
+        ...(step.mixControl ?? {}),
+        handPoses: effectiveHandPoses ? { ...effectiveHandPoses } : undefined,
+      },
+    });
+
+    setShowSaveNewModal(false);
+    setNewMotionName('');
+    setSaveStatusMsg(`✓ Saved new motion "${name}" to library`);
+    setTimeout(() => setSaveStatusMsg(null), 4000);
+  };
+
+  const clipHasPuppetOverrides = Boolean(
+    (step.puppetPose && Object.keys(step.puppetPose).length > 0) ||
+    (step.handPoses && Object.keys(step.handPoses).length > 0) ||
+    (step.mixControl?.handPoses && Object.keys(step.mixControl.handPoses).length > 0)
+  );
+  const presetDefault =
+    (step.presetId ? getStoryMotionPresetDefault(step.presetId) : null) ??
+    (step.slot ? getStoryMotionPresetDefault(step.slot) : null);
+  const hasCustomOverrides = clipHasPuppetOverrides || Boolean(presetDefault);
+
   return (
     <div className="p-2.5 rounded-xl bg-[#D1E2CE]/75 dark:bg-[#0F1C14] border-2 border-[#365B43] space-y-2.5">
-      <div className="text-xs font-extrabold text-slate-900 dark:text-white">
-        {step.label}
+      <div className="text-xs font-extrabold text-slate-900 dark:text-white flex items-center justify-between">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <span className="truncate">{step.label}</span>
+          {hasCustomOverrides && (
+            <span
+              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[9px] font-black bg-[#F3C454]/15 border border-[#F3C454]/60 text-[#B45309] dark:text-[#F3C454] shrink-0"
+              title="Personalized animation: custom body/hand pose overrides or saved defaults applied"
+            >
+              <span className="w-1.5 h-1.5 rounded-full bg-[#F3C454] shadow-[0_0_5px_rgba(243,196,84,0.85)]" />
+              Customized
+            </span>
+          )}
+        </div>
+        <span className="text-[10px] text-slate-500 font-mono shrink-0">Slot: {step.slot}</span>
+      </div>
+
+      {/* Preset Library & Defaults Section */}
+      <div className="p-2 rounded-xl bg-[#E6F0E4]/80 dark:bg-[#15251B]/90 border border-[#365B43] space-y-1.5">
+        <div className="flex items-center justify-between text-[10px] font-black uppercase tracking-wider text-slate-700 dark:text-[#DCE8DC]">
+          <span>Motion Customization</span>
+          <span className="text-[9px] font-normal text-slate-500">Reusable Adjustments</span>
+        </div>
+        <div className="grid grid-cols-2 gap-1.5">
+          <button
+            type="button"
+            onClick={handleSaveAsDefault}
+            className={`py-2 px-1.5 rounded-lg text-[10.5px] font-black inline-flex items-center justify-center gap-1 shadow-sm ${EMBOSSED_TAB_BASE} ${EMBOSSED_TAB_YELLOW}`}
+            title={`Save current adjustments (speed, pose, and hand grip) as the permanent default for ${step.label}`}
+          >
+            <BookmarkCheck size={12} />
+            <span>Save as Default</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setNewMotionName(`${step.label} (Custom)`);
+              setShowSaveNewModal(true);
+            }}
+            className={`py-2 px-1.5 rounded-lg text-[10.5px] font-black inline-flex items-center justify-center gap-1 ${EMBOSSED_TAB_BASE} ${EMBOSSED_TAB_DARK} hover:border-[#F3C454]`}
+            title="Save these adjustments as a new named motion preset in your project library"
+          >
+            <Sparkles size={12} className="text-[#F3C454]" />
+            <span>Save as New Motion</span>
+          </button>
+        </div>
+        {saveStatusMsg && (
+          <div className="text-[10px] font-bold text-emerald-900 dark:text-[#F3C454] bg-emerald-500/15 dark:bg-emerald-950/50 px-2 py-1 rounded border border-emerald-500/40 text-center animate-fade-in">
+            {saveStatusMsg}
+          </div>
+        )}
+        {showSaveNewModal && (
+          <div className="p-2 rounded-lg bg-[#D1E2CE]/80 dark:bg-[#0F1C14] border border-[#365B43] space-y-1.5 pt-2">
+            <div className="text-[10px] font-bold text-slate-800 dark:text-white">
+              Name for New Motion Preset:
+            </div>
+            <input
+              type="text"
+              value={newMotionName}
+              onChange={(e) => setNewMotionName(e.target.value)}
+              placeholder="e.g. Seated Idle (Hands on Lap)"
+              className="w-full px-2 py-1 rounded text-xs bg-[#E6F0E4] dark:bg-[#15251B] border border-[#365B43] font-bold focus:outline-none"
+            />
+            <div className="flex items-center justify-end gap-1.5">
+              <button
+                type="button"
+                onClick={() => setShowSaveNewModal(false)}
+                className="px-2 py-1 rounded text-[10px] font-bold text-slate-600 dark:text-slate-400 hover:text-slate-900"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmSaveNewMotion}
+                className={`px-3 py-1 rounded text-[10px] font-black ${EMBOSSED_TAB_BASE} ${EMBOSSED_TAB_GREEN}`}
+              >
+                Save to Library
+              </button>
+            </div>
+          </div>
+        )}
       </div>
       <SliderNumericPair
         label="Speed (Time-Stretch)"

@@ -1,5 +1,16 @@
-import React, { useRef, useState } from 'react';
-import { ImagePlus, RotateCcw, SlidersHorizontal, Sparkles, X } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import * as THREE from 'three';
+import {
+  Globe,
+  ImagePlus,
+  Layers,
+  RotateCcw,
+  RotateCw,
+  SlidersHorizontal,
+  Sparkles,
+  UploadCloud,
+  X,
+} from 'lucide-react';
 import type {
   FxBlendMode,
   FxEmitterConfig,
@@ -510,6 +521,342 @@ export const FxQuickLooksBar: React.FC<{
   );
 };
 
+interface InteractiveFxTexturePreviewProps {
+  dataUrl?: string;
+  isCritter: boolean;
+  opacity?: number;
+  onDropFile: (file: File) => void;
+}
+
+export const InteractiveFxTexturePreview: React.FC<InteractiveFxTexturePreviewProps> = ({
+  dataUrl,
+  isCritter,
+  opacity = 1,
+  onDropFile,
+}) => {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [modelMode, setModelMode] = useState<'sphere' | 'mesh'>('sphere');
+  const [isDragOver, setIsDragOver] = useState(false);
+  const [autoSpin, setAutoSpin] = useState(true);
+
+  const isPointerDownRef = useRef(false);
+  const lastPointerRef = useRef({ x: 0, y: 0 });
+  const rotRef = useRef({ x: 0.18, y: 0.25 });
+  const autoSpinTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    const container = containerRef.current;
+    if (!canvas || !container) return;
+
+    const width = container.clientWidth || 280;
+    const height = container.clientHeight || 140;
+
+    let renderer: THREE.WebGLRenderer | null = null;
+    try {
+      renderer = new THREE.WebGLRenderer({
+        canvas,
+        alpha: true,
+        antialias: true,
+        powerPreference: 'low-power',
+      });
+      renderer.setSize(width, height, false);
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 1.15;
+    } catch {
+      return;
+    }
+
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(38, width / height, 0.1, 20);
+    camera.position.set(0, 0, 2.7);
+
+    // Three-point Studio Lighting for rich specular highlights
+    const keyLight = new THREE.DirectionalLight('#FFF7EB', 2.8);
+    keyLight.position.set(2.4, 2.6, 2.4);
+
+    const rimLight = new THREE.DirectionalLight('#60A5FA', 1.9);
+    rimLight.position.set(-2.5, 1.4, -2.2);
+
+    const hemiLight = new THREE.HemisphereLight('#CBD5E1', '#0F172A', 0.95);
+    scene.add(keyLight, rimLight, hemiLight);
+
+    const material = new THREE.MeshStandardMaterial({
+      color: '#FFFFFF',
+      roughness: 0.32,
+      metalness: 0.08,
+      transparent: true,
+      opacity: Math.max(0.12, Math.min(1.0, opacity)),
+      alphaTest: dataUrl ? 0.04 : 0,
+      side: THREE.DoubleSide,
+    });
+
+    const buildTextureFromImg = (img: HTMLImageElement): THREE.CanvasTexture => {
+      const nw = Math.max(1, img.naturalWidth || img.width || 128);
+      const nh = Math.max(1, img.naturalHeight || img.height || 128);
+      const c = document.createElement('canvas');
+      c.width = nw;
+      c.height = nh;
+      const ctx = c.getContext('2d');
+      if (ctx) {
+        ctx.drawImage(img, 0, 0, nw, nh);
+      }
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.wrapS = THREE.ClampToEdgeWrapping;
+      tex.wrapT = THREE.ClampToEdgeWrapping;
+      tex.generateMipmaps = true;
+      tex.minFilter = THREE.LinearMipmapLinearFilter;
+      tex.magFilter = THREE.LinearFilter;
+      tex.needsUpdate = true;
+      return tex;
+    };
+
+    let activeTex: THREE.CanvasTexture | null = null;
+
+    if (dataUrl) {
+      const img = new Image();
+      img.onload = () => {
+        if (!running) return;
+        activeTex?.dispose();
+        activeTex = buildTextureFromImg(img);
+        material.map = activeTex;
+        material.needsUpdate = true;
+      };
+      img.src = dataUrl;
+      if (img.complete && (img.naturalWidth || img.width)) {
+        activeTex = buildTextureFromImg(img);
+        material.map = activeTex;
+        material.needsUpdate = true;
+      }
+    } else {
+      const c = document.createElement('canvas');
+      c.width = 256;
+      c.height = 256;
+      const tCtx = c.getContext('2d');
+      if (tCtx) {
+        const grad = tCtx.createRadialGradient(128, 128, 10, 128, 128, 120);
+        grad.addColorStop(0, '#FDE047');
+        grad.addColorStop(0.45, '#F97316');
+        grad.addColorStop(0.8, '#EC4899');
+        grad.addColorStop(1, '#8B5CF6');
+        tCtx.fillStyle = grad;
+        tCtx.fillRect(0, 0, 256, 256);
+      }
+      activeTex = new THREE.CanvasTexture(c);
+      activeTex.colorSpace = THREE.SRGBColorSpace;
+      activeTex.needsUpdate = true;
+      material.map = activeTex;
+      material.needsUpdate = true;
+    }
+
+    const meshGroup = new THREE.Group();
+    scene.add(meshGroup);
+
+    let meshGeo: THREE.BufferGeometry;
+    if (modelMode === 'sphere') {
+      meshGeo = new THREE.SphereGeometry(0.84, 36, 24);
+    } else if (isCritter) {
+      // Contoured double-wing aerodynamic shape
+      meshGeo = new THREE.PlaneGeometry(1.65, 1.15, 12, 10);
+      const pos = meshGeo.attributes.position;
+      for (let i = 0; i < pos.count; i++) {
+        const x = pos.getX(i);
+        const y = pos.getY(i);
+        pos.setZ(i, -Math.abs(x) * 0.16 + Math.sin(y * 2.4) * 0.035);
+      }
+      meshGeo.computeVertexNormals();
+    } else {
+      meshGeo = new THREE.PlaneGeometry(1.3, 1.3);
+    }
+
+    const mesh = new THREE.Mesh(meshGeo, material);
+    meshGroup.add(mesh);
+
+    let running = true;
+    let animId = 0;
+    let lastTime = performance.now();
+
+    const loop = (now: number) => {
+      if (!running) return;
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+      lastTime = now;
+
+      if (autoSpin) {
+        rotRef.current.y += dt * 0.55;
+      }
+
+      meshGroup.rotation.x = rotRef.current.x;
+      meshGroup.rotation.y = rotRef.current.y;
+
+      renderer?.render(scene, camera);
+      animId = requestAnimationFrame(loop);
+    };
+
+    animId = requestAnimationFrame(loop);
+
+    const handleResize = () => {
+      if (!container || !renderer) return;
+      const nw = container.clientWidth || 280;
+      const nh = container.clientHeight || 140;
+      camera.aspect = nw / nh;
+      camera.updateProjectionMatrix();
+      renderer.setSize(nw, nh, false);
+    };
+
+    window.addEventListener('resize', handleResize);
+
+    return () => {
+      running = false;
+      cancelAnimationFrame(animId);
+      window.removeEventListener('resize', handleResize);
+      meshGeo.dispose();
+      material.dispose();
+      activeTex?.dispose();
+      renderer?.dispose();
+    };
+  }, [dataUrl, modelMode, isCritter, opacity, autoSpin]);
+
+  const handlePointerDown = (e: React.PointerEvent) => {
+    isPointerDownRef.current = true;
+    lastPointerRef.current = { x: e.clientX, y: e.clientY };
+    if (autoSpinTimerRef.current) window.clearTimeout(autoSpinTimerRef.current);
+    try {
+      (e.target as HTMLElement).setPointerCapture(e.pointerId);
+    } catch {}
+  };
+
+  const handlePointerMove = (e: React.PointerEvent) => {
+    if (!isPointerDownRef.current) return;
+    const dx = e.clientX - lastPointerRef.current.x;
+    const dy = e.clientY - lastPointerRef.current.y;
+    lastPointerRef.current = { x: e.clientX, y: e.clientY };
+    rotRef.current.y += dx * 0.018;
+    rotRef.current.x = Math.max(-1.15, Math.min(1.15, rotRef.current.x + dy * 0.018));
+  };
+
+  const handlePointerUp = (e: React.PointerEvent) => {
+    isPointerDownRef.current = false;
+    try {
+      (e.target as HTMLElement).releasePointerCapture(e.pointerId);
+    } catch {}
+  };
+
+  const resetAngle = () => {
+    rotRef.current = { x: 0.18, y: 0.25 };
+  };
+
+  return (
+    <div
+      ref={containerRef}
+      onDragOver={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        setIsDragOver(true);
+      }}
+      onDragLeave={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        setIsDragOver(false);
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        setIsDragOver(false);
+        const file = e.dataTransfer.files?.[0];
+        if (file && file.type.startsWith('image/')) {
+          onDropFile(file);
+        }
+      }}
+      className={`relative w-full h-36 rounded-xl overflow-hidden border-2 transition-all ${
+        isDragOver
+          ? 'border-[#F3C454] bg-[#F3C454]/10 shadow-[0_0_14px_rgba(243,196,84,0.45)]'
+          : 'border-[#365B43] bg-[#07130B]'
+      }`}
+    >
+      <canvas
+        ref={canvasRef}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerUp}
+        className="w-full h-full block cursor-grab active:cursor-grabbing select-none touch-none"
+      />
+
+      {/* Top Overlay Controls: Mode Switcher & Auto-Spin */}
+      <div className="absolute top-1.5 left-1.5 right-1.5 flex items-center justify-between pointer-events-none">
+        <div className="flex items-center gap-1 pointer-events-auto bg-black/60 backdrop-blur-sm p-0.5 rounded-lg border border-white/10 shadow-sm">
+          <button
+            type="button"
+            onClick={() => setModelMode('sphere')}
+            title="Inspect on 3D Material Sphere"
+            className={`px-1.5 py-0.5 rounded text-[9px] font-black uppercase tracking-wider flex items-center gap-1 transition-colors ${
+              modelMode === 'sphere'
+                ? 'bg-[#F3C454] text-slate-950 font-black'
+                : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            <Globe size={10} />
+            <span>Sphere</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setModelMode('mesh')}
+            title={isCritter ? 'Inspect on Wing Mesh' : 'Inspect on Particle Card'}
+            className={`px-1.5 py-0.5 rounded text-[9px] font-black uppercase tracking-wider flex items-center gap-1 transition-colors ${
+              modelMode === 'mesh'
+                ? 'bg-[#F3C454] text-slate-950 font-black'
+                : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            <Layers size={10} />
+            <span>{isCritter ? 'Wing' : 'Card'}</span>
+          </button>
+        </div>
+
+        <div className="flex items-center gap-1 pointer-events-auto bg-black/60 backdrop-blur-sm p-0.5 rounded-lg border border-white/10 shadow-sm">
+          <button
+            type="button"
+            onClick={() => setAutoSpin((v) => !v)}
+            title={autoSpin ? 'Pause Rotation' : 'Auto Rotate'}
+            className={`p-1 rounded text-[9px] font-bold transition-colors ${
+              autoSpin ? 'text-[#F3C454]' : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            <RotateCw size={11} className={autoSpin ? 'animate-spin' : ''} style={{ animationDuration: '6s' }} />
+          </button>
+          <button
+            type="button"
+            onClick={resetAngle}
+            title="Reset Angle"
+            className="p-1 rounded text-[9px] font-bold text-slate-400 hover:text-white transition-colors"
+          >
+            <RotateCcw size={11} />
+          </button>
+        </div>
+      </div>
+
+      {/* Drag Over Visual Overlay */}
+      {isDragOver && (
+        <div className="absolute inset-0 bg-[#07130B]/90 border-2 border-dashed border-[#F3C454] rounded-xl flex flex-col items-center justify-center gap-1.5 pointer-events-none z-10">
+          <UploadCloud size={24} className="text-[#F3C454] animate-bounce" />
+          <span className="text-[11px] font-black uppercase tracking-wider text-[#F3C454]">
+            Drop PNG or JPG to Wrap on Wings
+          </span>
+        </div>
+      )}
+
+      {/* Bottom Hint */}
+      <div className="absolute bottom-1 left-2 right-2 flex items-center justify-between text-[8px] font-bold tracking-tight text-slate-400 dark:text-[#9CB0A3] pointer-events-none">
+        <span>Drag to rotate in 3D</span>
+        <span>Studio Specular &amp; Sheen</span>
+      </div>
+    </div>
+  );
+};
+
 export const FxTextureAndShapeCard: React.FC<{
   cfg: FxEmitterConfig;
   isCritter: boolean;
@@ -519,10 +866,7 @@ export const FxTextureAndShapeCard: React.FC<{
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
 
-  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
+  const handleUploadFile = async (file: File) => {
     setUploadError(null);
     setUploading(true);
     try {
@@ -536,6 +880,13 @@ export const FxTextureAndShapeCard: React.FC<{
     } finally {
       setUploading(false);
     }
+  };
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    void handleUploadFile(file);
   };
 
   return (
@@ -562,12 +913,20 @@ export const FxTextureAndShapeCard: React.FC<{
         )}
       </div>
 
+      {/* Interactive 3D Turntable Preview Sphere & Wing */}
+      <InteractiveFxTexturePreview
+        dataUrl={cfg.customTextureDataUrl}
+        isCritter={isCritter}
+        opacity={cfg.opacity}
+        onDropFile={(file) => void handleUploadFile(file)}
+      />
+
       <input
         ref={fileInputRef}
         type="file"
         accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
         className="hidden"
-        onChange={(e) => void handleFileChange(e)}
+        onChange={handleFileChange}
       />
 
       <div className="flex items-center gap-2">

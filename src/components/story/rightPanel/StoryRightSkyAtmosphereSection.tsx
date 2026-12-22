@@ -61,11 +61,13 @@ const CLOUD_SHADOW_SWATCHES = [
 const CLOUD_STYLE_PRESETS: {
   id: string;
   label: string;
+  subtitle: string;
   patch: Partial<StoryLookSettings>;
 }[] = [
   {
     id: 'natural',
     label: 'Natural',
+    subtitle: 'Cumulus',
     patch: {
       cloudSeparation: 0.15,
       cloudEdgeDetail: 0.68,
@@ -81,10 +83,11 @@ const CLOUD_STYLE_PRESETS: {
   {
     id: 'pixar',
     label: 'Pixar Puffy',
+    subtitle: 'Cauliflower',
     patch: {
       cloudSeparation: 0.88,
-      cloudEdgeDetail: 0.28,
-      cloudSoftness: 0.24,
+      cloudEdgeDetail: 0.58,
+      cloudSoftness: 0.22,
       cloudDensity: 0.54,
       cloudOpacity: 0.96,
       cloudScale: 1.15,
@@ -98,6 +101,7 @@ const CLOUD_STYLE_PRESETS: {
   {
     id: 'wispy',
     label: 'Wispy High',
+    subtitle: 'Cirrus',
     patch: {
       cloudSeparation: 0.22,
       cloudEdgeDetail: 0.86,
@@ -115,6 +119,7 @@ const CLOUD_STYLE_PRESETS: {
   {
     id: 'storm',
     label: 'Storm Front',
+    subtitle: 'Thunderhead',
     patch: {
       cloudSeparation: 0.52,
       cloudEdgeDetail: 0.62,
@@ -130,6 +135,166 @@ const CLOUD_STYLE_PRESETS: {
     },
   },
 ];
+
+const CloudPresetThumbnail: React.FC<{ id: string }> = ({ id }) => {
+  if (id === 'pixar') {
+    return (
+      <svg viewBox="0 0 64 32" className="w-full h-full block" preserveAspectRatio="none">
+        <defs>
+          <linearGradient id="cloud-pixar-sky" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#1E40AF" />
+            <stop offset="100%" stopColor="#60A5FA" />
+          </linearGradient>
+          <linearGradient id="cloud-pixar-body" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#FFFDF7" />
+            <stop offset="60%" stopColor="#F8FAFC" />
+            <stop offset="100%" stopColor="#8CA8D4" />
+          </linearGradient>
+        </defs>
+        <rect width="64" height="32" fill="url(#cloud-pixar-sky)" />
+        <g fill="url(#cloud-pixar-body)">
+          <ellipse cx="32" cy="22" rx="19" ry="6.5" />
+          <circle cx="21" cy="18" r="7.5" />
+          <circle cx="43" cy="18" r="7" />
+          <circle cx="32" cy="13" r="8.5" />
+          <circle cx="13" cy="22" r="4.2" />
+          <circle cx="51" cy="21" r="4.2" />
+          <circle cx="26" cy="11" r="4.2" />
+          <circle cx="38" cy="10" r="4" />
+        </g>
+        <path
+          d="M 28 7.5 A 8.5 8.5 0 0 1 36 7.5"
+          stroke="#FFFFFF"
+          strokeWidth="1.2"
+          strokeLinecap="round"
+          fill="none"
+          opacity="0.95"
+        />
+        <path
+          d="M 17 13.5 A 7.5 7.5 0 0 1 23 12.5"
+          stroke="#FFFFFF"
+          strokeWidth="1.1"
+          strokeLinecap="round"
+          fill="none"
+          opacity="0.9"
+        />
+        <path
+          d="M 40 13.5 A 7 7 0 0 1 46 14"
+          stroke="#FFFFFF"
+          strokeWidth="1.1"
+          strokeLinecap="round"
+          fill="none"
+          opacity="0.9"
+        />
+      </svg>
+    );
+  }
+
+  if (id === 'wispy') {
+    return (
+      <svg viewBox="0 0 64 32" className="w-full h-full block" preserveAspectRatio="none">
+        <defs>
+          <linearGradient id="cloud-wispy-sky" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#1E3A8A" />
+            <stop offset="100%" stopColor="#38BDF8" />
+          </linearGradient>
+        </defs>
+        <rect width="64" height="32" fill="url(#cloud-wispy-sky)" />
+        <path
+          d="M 4 10 C 18 8, 36 12, 54 9 T 62 8"
+          stroke="#FFFFFF"
+          strokeWidth="2.2"
+          strokeLinecap="round"
+          fill="none"
+          opacity="0.75"
+        />
+        <path
+          d="M 8 16 C 24 13, 42 17, 58 14"
+          stroke="#FFFFFF"
+          strokeWidth="3.0"
+          strokeLinecap="round"
+          fill="none"
+          opacity="0.85"
+        />
+        <path
+          d="M 2 22 C 16 19, 34 23, 50 20 T 60 21"
+          stroke="#FFFFFF"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+          fill="none"
+          opacity="0.6"
+        />
+        <path
+          d="M 18 6 C 30 5, 42 8, 52 7"
+          stroke="#FFFFFF"
+          strokeWidth="1.2"
+          strokeLinecap="round"
+          fill="none"
+          opacity="0.45"
+        />
+      </svg>
+    );
+  }
+
+  if (id === 'storm') {
+    return (
+      <svg viewBox="0 0 64 32" className="w-full h-full block" preserveAspectRatio="none">
+        <defs>
+          <linearGradient id="cloud-storm-sky" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#0F172A" />
+            <stop offset="100%" stopColor="#334155" />
+          </linearGradient>
+          <linearGradient id="cloud-storm-anvil" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#94A3B8" />
+            <stop offset="40%" stopColor="#475569" />
+            <stop offset="100%" stopColor="#1E293B" />
+          </linearGradient>
+        </defs>
+        <rect width="64" height="32" fill="url(#cloud-storm-sky)" />
+        <path
+          d="M 3 26 C 4 17, 12 14, 20 15 C 24 9, 36 7, 46 10 C 52 11, 61 15, 61 26 Z"
+          fill="url(#cloud-storm-anvil)"
+        />
+        <path
+          d="M 17 15 C 23 10, 33 8, 41 10 C 47 11, 51 14, 55 16 C 49 14, 39 11, 31 12 C 23 13, 19 14, 17 15 Z"
+          fill="#E2E8F0"
+          opacity="0.7"
+        />
+        <path
+          d="M 34 16 L 30 22 L 34 22 L 31 28"
+          stroke="#FDE047"
+          strokeWidth="1.3"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          fill="none"
+          opacity="0.95"
+        />
+      </svg>
+    );
+  }
+
+  return (
+    <svg viewBox="0 0 64 32" className="w-full h-full block" preserveAspectRatio="none">
+      <defs>
+        <linearGradient id="cloud-natural-sky" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#38BDF8" />
+          <stop offset="100%" stopColor="#BAE6FD" />
+        </linearGradient>
+      </defs>
+      <rect width="64" height="32" fill="url(#cloud-natural-sky)" />
+      <path
+        d="M 4 25 C 4 21, 9 18, 16 19 C 19 13, 27 11, 35 14 C 40 10, 50 11, 54 16 C 59 17, 62 20, 60 25 Z"
+        fill="#FFFFFF"
+        opacity="0.96"
+      />
+      <path
+        d="M 4 25 C 14 26, 32 26, 60 25 C 54 23, 42 22.5, 35 23 C 24 23, 14 22.5, 4 25 Z"
+        fill="#93C5FD"
+        opacity="0.55"
+      />
+    </svg>
+  );
+};
 
 export interface StoryRightSkyAtmosphereSectionProps {
   sceneState: StorySceneState;
@@ -431,16 +596,17 @@ export const StoryRightSkyAtmosphereSection: React.FC<StoryRightSkyAtmosphereSec
 
           {(skyDomeOn || sceneState.worldImported) && (
             <section className="p-2.5 rounded-xl bg-[#D1E2CE]/75 dark:bg-[#0F1C14] border-2 border-[#365B43] space-y-2.5">
-              <div className="text-[10px] font-black uppercase tracking-wider text-emerald-900 dark:text-[#F3C454]">
-                Cloud Shaping &amp; Mass
+              <div className="flex items-center justify-between text-[10px] font-black uppercase tracking-wider text-emerald-900 dark:text-[#F3C454]">
+                <span>Cloud Shaping &amp; Mass</span>
+                <span className="text-[8.5px] font-bold tracking-normal lowercase text-slate-500 dark:text-[#9CB0A3]">presets</span>
               </div>
 
-              {/* Quick Cloud Looks */}
-              <div className="grid grid-cols-4 gap-1">
+              {/* Quick Cloud Looks with Micro-Silhouette Previews */}
+              <div className="grid grid-cols-4 gap-1.5">
                 {CLOUD_STYLE_PRESETS.map((preset) => {
                   const isActive =
                     preset.id === 'pixar'
-                      ? (look.cloudSeparation ?? 0) > 0.7 && (look.cloudEdgeDetail ?? 0.65) < 0.4
+                      ? (look.cloudSeparation ?? 0) > 0.65 && !look.stormClouds && (look.cloudSoftness ?? 0.62) < 0.45
                       : preset.id === 'storm'
                       ? Boolean(look.stormClouds)
                       : preset.id === 'wispy'
@@ -452,12 +618,25 @@ export const StoryRightSkyAtmosphereSection: React.FC<StoryRightSkyAtmosphereSec
                     <button
                       key={preset.id}
                       type="button"
+                      title={`${preset.label} (${preset.subtitle})`}
                       onClick={() => onUpdateLook({ skyDomeEnabled: true, ...preset.patch })}
-                      className={`py-1.5 px-1 rounded-lg text-[9px] font-extrabold truncate ${EMBOSSED_TAB_BASE} ${
-                        isActive ? EMBOSSED_TAB_YELLOW : EMBOSSED_TAB_DARKER
+                      className={`p-1 rounded-lg border-2 text-center flex flex-col items-center gap-1 transition-all group ${
+                        isActive
+                          ? 'bg-[#F3C454]/25 border-[#F3C454] shadow-[0_0_8px_rgba(243,196,84,0.3)]'
+                          : 'bg-[#E3EFE0]/70 dark:bg-[#0A150F] border-[#365B43] hover:border-[#F3C454]/60'
                       }`}
                     >
-                      {preset.label}
+                      <div className="w-full h-8 rounded border border-black/25 overflow-hidden shadow-inner group-hover:scale-[1.02] transition-transform">
+                        <CloudPresetThumbnail id={preset.id} />
+                      </div>
+                      <div className="w-full flex flex-col items-center leading-none">
+                        <span className="text-[9px] font-black truncate w-full text-slate-900 dark:text-[#F3F5FA]">
+                          {preset.label}
+                        </span>
+                        <span className="text-[7.5px] font-medium tracking-tight truncate w-full text-slate-500 dark:text-[#9CB0A3] mt-0.5">
+                          {preset.subtitle}
+                        </span>
+                      </div>
                     </button>
                   );
                 })}

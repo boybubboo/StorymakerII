@@ -161,6 +161,7 @@ import {
   evaluateItemAttachmentAtTime,
   formatFrameTimecode,
   getStoryCharacterVoiceKey,
+  getStoryMotionPresetDefault,
   hasActiveCinemaPostEffects,
   resolveAnimationFormatBadge,
   resolveMotionChainSpans,
@@ -3154,11 +3155,18 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
   const handleApplyMotionToCharacter = useCallback(
     (preset: StoryMotionPresetDef, speed: number, mirror: boolean) => {
       if (!activeCharacter) return;
+      const def =
+        getStoryMotionPresetDefault(preset.id) ??
+        getStoryMotionPresetDefault(preset.slot);
       handleUpdateSceneItem(activeCharacter.id, {
         animSlot: preset.slot,
-        animSpeed: speed,
-        animMirror: mirror,
-        puppetPose: undefined,
+        animSpeed: def?.speed ?? speed,
+        animMirror: def?.mirror ?? mirror,
+        puppetPose: def?.puppetPose ? { ...def.puppetPose } : undefined,
+        handPoses:
+          def?.handPoses ?? def?.mixControl?.handPoses
+            ? { ...(def.handPoses ?? def.mixControl?.handPoses) }
+            : undefined,
       });
     },
     [activeCharacter, handleUpdateSceneItem]
@@ -3167,6 +3175,9 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
   const handleAddMotionToChain = useCallback(
     (step: StoryMotionChainStep) => {
       if (!activeCharacter) return;
+      const def =
+        getStoryMotionPresetDefault(step.presetId) ??
+        getStoryMotionPresetDefault(step.slot);
       const existing = activeCharacter.motionChain ?? [];
       const isOverlayMask = Boolean(step.bodyMask && step.bodyMask !== 'fullBody');
       const baseOnly = existing.filter((s) => !s.bodyMask || s.bodyMask === 'fullBody');
@@ -3201,13 +3212,31 @@ export const StoryStage: React.FC<{ store: MakerStore }> = ({ store }) => {
         ...step,
         startTime,
         durationNorm,
+        speed: def?.speed ?? step.speed,
+        blendIn: def?.blendIn ?? step.blendIn,
+        blendOut: def?.blendOut ?? step.blendOut,
+        mirror: def?.mirror ?? step.mirror,
+        loop: def?.loop ?? step.loop,
+        holdPose: def?.holdPose ?? step.holdPose,
+        puppetPose: def?.puppetPose ? { ...def.puppetPose } : step.puppetPose,
+        walkGait: def?.walkGait ?? step.walkGait,
+        mixControl: {
+          ...(step.mixControl ?? {}),
+          ...(def?.mixControl ?? {}),
+          handPoses:
+            def?.handPoses ?? def?.mixControl?.handPoses ?? step.mixControl?.handPoses,
+        },
         sourceDurationSec: Math.max(fallbackSourceSec, detectedSourceSec ?? 0),
         trimStartSec: step.trimStartSec ?? 0,
         autoTravel: isLoco ? (step.autoTravel ?? true) : step.autoTravel,
       };
       handleUpdateSceneItem(activeCharacter.id, {
         motionChain: [...existing, withSpan],
-        puppetPose: undefined,
+        puppetPose: def?.puppetPose ? { ...def.puppetPose } : undefined,
+        handPoses:
+          def?.handPoses ?? def?.mixControl?.handPoses
+            ? { ...(def.handPoses ?? def.mixControl?.handPoses) }
+            : undefined,
       });
     },
     [activeCharacter, handleUpdateSceneItem, playhead, sceneState.duration, store.customAssets]

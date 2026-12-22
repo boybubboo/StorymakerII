@@ -339,6 +339,10 @@ export interface StoryMotionChainStep {
   walkGait?: StoryWalkGaitSettings;
   /** Fine-grained per-joint isolation, root-motion/hip locks, exaggeration, offsets, and live override controls */
   mixControl?: StoryMotionClipControls;
+  /** Per-clip puppet joint pose overrides (e.g. hands on lap, tilted head, torso recline) */
+  puppetPose?: Partial<Record<StoryPuppetPartId, StoryPuppetJointPose>>;
+  /** Per-clip hand grip and finger curls */
+  handPoses?: { left?: StoryHandPose; right?: StoryHandPose };
 }
 
 export interface StoryLivingLifeSettings {

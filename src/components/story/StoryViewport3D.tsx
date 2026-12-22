@@ -6928,7 +6928,11 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
             if (!rt) continue;
             rt.setExternalEmitEnabled(inWindow && layer.enabled);
             rt.setShowBeacon(li === 0 && showBeaconNow);
-            rt.update(dt, refs.camera);
+            try {
+              rt.update(dt, refs.camera);
+            } catch {
+              // Gracefully isolate runtime particle error to prevent interrupting scene render loop
+            }
           }
         }
 
@@ -8849,17 +8853,27 @@ export const StoryViewport3D: React.FC<StoryViewport3DProps> = ({
             const layer = layers[li];
             let rt = rtMap.get(layer.id);
             if (!rt) {
-              rt = new FxEmitterRuntime(layer.config, `${item.id}_${layer.id}`, li === 0);
-              rt.group.userData.storyItemId = item.id;
-              existingFx.group.add(rt.group);
-              rtMap.set(layer.id, rt);
+              try {
+                rt = new FxEmitterRuntime(layer.config, `${item.id}_${layer.id}`, li === 0);
+                rt.group.userData.storyItemId = item.id;
+                existingFx.group.add(rt.group);
+                rtMap.set(layer.id, rt);
+              } catch {
+                // Safeguard against particle creation issue
+              }
             } else {
-              rt.updateConfig(layer.config);
+              try {
+                rt.updateConfig(layer.config);
+              } catch {
+                // Safeguard against particle update issue
+              }
             }
-            if (layer.offset) {
-              rt.group.position.set(layer.offset[0], layer.offset[1], layer.offset[2]);
-            } else {
-              rt.group.position.set(0, 0, 0);
+            if (rt) {
+              if (layer.offset) {
+                rt.group.position.set(layer.offset[0], layer.offset[1], layer.offset[2]);
+              } else {
+                rt.group.position.set(0, 0, 0);
+              }
             }
           }
           continue;

@@ -69,6 +69,7 @@ import {
   computeStretchedMotionStepPatch,
   estimateDialogueDurationSec,
   formatFrameTimecode,
+  getStoryMotionPresetDefault,
   phonemeShortBadge,
   resolveMotionChainSpans,
   STORY_ATTACH_JOINTS,
@@ -3149,6 +3150,15 @@ export const StoryTimeline: React.FC<StoryTimelineProps> = ({
                       !step.loop &&
                       step.sourceDurationSec !== undefined &&
                       (step.trimStartSec ?? 0) + visibleSourceSec < step.sourceDurationSec - 0.08;
+                    const clipHasPuppetOverrides = Boolean(
+                      (step.puppetPose && Object.keys(step.puppetPose).length > 0) ||
+                      (step.handPoses && Object.keys(step.handPoses).length > 0) ||
+                      (step.mixControl?.handPoses && Object.keys(step.mixControl.handPoses).length > 0)
+                    );
+                    const presetDefault =
+                      (step.presetId ? getStoryMotionPresetDefault(step.presetId) : null) ??
+                      (step.slot ? getStoryMotionPresetDefault(step.slot) : null);
+                    const hasCustomOverrides = clipHasPuppetOverrides || Boolean(presetDefault);
                     return (
                       <div
                         key={step.id}
@@ -3202,7 +3212,7 @@ export const StoryTimeline: React.FC<StoryTimelineProps> = ({
                             target: motionTarget,
                           });
                         }}
-                        title={`${step.label}${badge ? ` [${badge}]` : ''} (${step.speed.toFixed(2)}x · Blend ${step.blendIn.toFixed(2)}s${
+                        title={`${step.label}${badge ? ` [${badge}]` : ''}${hasCustomOverrides ? ' ★ (Personalized)' : ''} (${step.speed.toFixed(2)}x · Blend ${step.blendIn.toFixed(2)}s${
                           step.loop ? ' · Loop' : isTrimmedShorter ? ' · Trimmed' : ''
                         }) — Drag body to move or overlap · Drag corner dot for blend · ${edgeActionHint}`}
                         className={`absolute ${laneClass} rounded-lg border-2 flex items-center gap-1 px-2 cursor-grab active:cursor-grabbing overflow-hidden ${
@@ -3313,6 +3323,17 @@ export const StoryTimeline: React.FC<StoryTimelineProps> = ({
                           <span className="px-1 py-0 rounded bg-black/35 text-[8px] font-black tracking-wider text-[#BAE6FD] shrink-0 pointer-events-none z-10">
                             {badge}
                           </span>
+                        )}
+
+                        {hasCustomOverrides && (
+                          <span
+                            className="w-1.5 h-1.5 rounded-full bg-[#F3C454] shadow-[0_0_6px_rgba(243,196,84,0.9)] ring-1 ring-[#F3C454]/50 shrink-0 pointer-events-none z-10"
+                            title={
+                              clipHasPuppetOverrides
+                                ? 'Personalized clip: active limb pose / hand overrides applied'
+                                : 'Personalized default: saved motion preset defaults applied'
+                            }
+                          />
                         )}
 
                         <span className="text-[10px] font-black truncate text-slate-900 dark:text-[#E8F5EC] pointer-events-none z-10">

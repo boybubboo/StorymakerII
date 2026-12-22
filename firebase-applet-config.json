@@ -3,6 +3,7 @@
   "appId": "1:48123727354:web:c4d3b3e92b44d742962843",
   "apiKey": "AIzaSyAFt021Q1kcTBXphzRQ6FGSj0B34Be6ghA",
   "authDomain": "gen-lang-client-0381944912.firebaseapp.com",
+  "firestoreDatabaseId": "ai-studio-storymaker-7cf60aa0-e849-4a41-82df-84be31bce260",
   "storageBucket": "gen-lang-client-0381944912.firebasestorage.app",
   "messagingSenderId": "48123727354",
   "measurementId": "",
